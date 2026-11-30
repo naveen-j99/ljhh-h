@@ -39,6 +39,23 @@ class EmailToken(Base):
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class Note(Base):
+    """A plain-text note (US-005): one row per note POST /notes creates.
+
+    AC-013: `content` is stored exactly as typed, with no rich-text interpretation,
+    so showing it back is just displaying the stored string as plain text.
+    """
+
+    __tablename__ = "notes"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, nullable=False)
+    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id"), nullable=False)
+    content: Mapped[str] = mapped_column(String(10000), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 class UserSession(Base):
     """A signed-in session (US-003): one row per token POST /auth/login issues.
 

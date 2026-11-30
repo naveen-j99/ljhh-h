@@ -5,6 +5,8 @@ generated route returns until it has been implemented. Every model is an ApiMode
 so its JSON uses camelCase names (app/api_model.py).
 """
 
+from datetime import datetime
+
 from app.api_model import ApiModel
 
 
@@ -69,3 +71,21 @@ class LogoutResponse(ApiModel):
     """
 
     message: str = "Signed out."
+
+
+class NoteCreateRequest(ApiModel):
+    """Body of POST /notes.
+
+    AC-013: `content` is always stored and shown as plain text, never interpreted as
+    rich-text markup, however the caller formats it.
+    """
+
+    content: str
+
+
+class NoteResponse(ApiModel):
+    """201 body of POST /notes, and the shape a note takes in the notes list (AC-011)."""
+
+    id: str
+    content: str
+    created_at: datetime

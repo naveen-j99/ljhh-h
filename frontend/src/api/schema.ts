@@ -111,6 +111,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Note
+         * @description AC-011 / AC-012 / AC-013: save a plain-text note for the signed-in user.
+         */
+        post: operations["create_note_notes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -193,6 +213,32 @@ export interface components {
              * @default Signed out.
              */
             message: string;
+        };
+        /**
+         * NoteCreateRequest
+         * @description Body of POST /notes.
+         *
+         *     AC-013: `content` is always stored and shown as plain text, never interpreted as
+         *     rich-text markup, however the caller formats it.
+         */
+        NoteCreateRequest: {
+            /** Content */
+            content: string;
+        };
+        /**
+         * NoteResponse
+         * @description 201 body of POST /notes, and the shape a note takes in the notes list (AC-011).
+         */
+        NoteResponse: {
+            /** Id */
+            id: string;
+            /** Content */
+            content: string;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
         };
         /**
          * RegisterRequest
@@ -394,6 +440,44 @@ export interface operations {
             };
             /** @description Sign in first. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_note_notes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoteCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteResponse"];
+                };
+            };
+            /** @description Sign in first. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Add some content before saving the note. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

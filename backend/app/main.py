@@ -18,6 +18,7 @@ from sqlalchemy import inspect
 from app import auth
 from app.database import DATABASE_URL, engine
 from app.routers import auth as auth_registration
+from app.routers import notes as notes_router
 from app.routers import sessions as auth_sessions
 from app.seed import seed_from_env
 
@@ -86,6 +87,7 @@ app.add_middleware(
 app.include_router(auth.router)
 app.include_router(auth_registration.router)
 app.include_router(auth_sessions.router)
+app.include_router(notes_router.router)
 
 
 @app.get("/health")

@@ -190,6 +190,49 @@
         ]
       }
     },
+    "/notes": {
+      "post": {
+        "tags": [
+          "Notes"
+        ],
+        "summary": "Create Note",
+        "description": "AC-011 / AC-012 / AC-013: save a plain-text note for the signed-in user.",
+        "operationId": "create_note_notes_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in first."
+          },
+          "422": {
+            "description": "Add some content before saving the note."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/health": {
       "get": {
         "summary": "Health",
@@ -320,6 +363,45 @@
         "type": "object",
         "title": "LogoutResponse",
         "description": "200 body of POST /auth/logout.\n\nAC-006: confirms the session was revoked; it carries nothing else because the\ncaller already knows which session it asked to end."
+      },
+      "NoteCreateRequest": {
+        "properties": {
+          "content": {
+            "type": "string",
+            "title": "Content"
+          }
+        },
+        "type": "object",
+        "required": [
+          "content"
+        ],
+        "title": "NoteCreateRequest",
+        "description": "Body of POST /notes.\n\nAC-013: `content` is always stored and shown as plain text, never interpreted as\nrich-text markup, however the caller formats it."
+      },
+      "NoteResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Createdat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "content",
+          "createdAt"
+        ],
+        "title": "NoteResponse",
+        "description": "201 body of POST /notes, and the shape a note takes in the notes list (AC-011)."
       },
       "RegisterRequest": {
         "properties": {

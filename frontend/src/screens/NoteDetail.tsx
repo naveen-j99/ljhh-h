@@ -6,6 +6,7 @@ import * as UI from "@/lib/ui";
 import { Icons } from "@/lib/icons";
 import { brand } from "@/lib/brand";
 import { useNavigate } from "@/lib/navigate";
+import { api } from "@/api/client";
 
 const { Input, Textarea, Label, Select, Table, THead, TBody, TR, TH, TD, Empty } = UI;
 
@@ -231,6 +232,8 @@ export default function Screen() {
     const content = draft.content;
     const errs = {};
     if (!title) errs.title = "Give the note a title so you can pick it out of the list.";
+    // AC-012: an empty note is never sent to the server -- the field is flagged and
+    // nothing is stored until there is text to save.
     if (!content.trim()) errs.content = "A note needs some text before it can be saved.";
     setFieldErrors(errs);
     if (Object.keys(errs).length) {
@@ -238,6 +241,53 @@ export default function Screen() {
       return;
     }
     setSaveError(false);
+
+    if (note.saved === false) {
+      // AC-011 / AC-013: a note started from "New note" has never been saved -- this is
+      // the save the API backs this sprint. Whatever was typed, markup and all, goes to
+      // the server as plain text and comes back unchanged; nothing here renders it.
+      setBusy("saving");
+      api
+        .POST("/notes", { body: { content } })
+        .then(({ data, response }) => {
+          setBusy(null);
+          if (response.status === 201 && data) {
+            const saved = data;
+            setNotes((prev) =>
+              prev.map((n) =>
+                n.id === activeId
+                  ? {
+                      ...n,
+                      id: saved.id,
+                      title,
+                      content: saved.content,
+                      created_at: saved.createdAt,
+                      updated_at: saved.createdAt,
+                      saved: true,
+                    }
+                  : n,
+              ),
+            );
+            setActiveId(saved.id);
+            setMode("read");
+            setFlash({
+              kind: "ok",
+              text:
+                "Saved at " +
+                fmtTime(saved.createdAt) +
+                ". This is the version you will read next time.",
+            });
+            return;
+          }
+          setSaveError(true);
+        })
+        .catch(() => {
+          setBusy(null);
+          setSaveError(true);
+        });
+      return;
+    }
+
     setBusy("saving");
     later(() => {
       if (!failedOnce.current) {
@@ -318,6 +368,7 @@ export default function Screen() {
       created_at: stamp,
       updated_at: stamp,
       tags: [],
+      saved: false,
     };
     setNotes((prev) => [fresh, ...prev]);
     setActiveId(id);

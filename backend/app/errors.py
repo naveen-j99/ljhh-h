@@ -55,3 +55,11 @@ SESSION_REQUIRED = ErrorCode(
     status_code=status.HTTP_401_UNAUTHORIZED,
     message="Sign in first.",
 )
+
+# AC-012: a note saved with no content (or only whitespace) is refused rather than
+# stored, so the caller is prompted to add content before it is saved.
+NOTE_CONTENT_REQUIRED = ErrorCode(
+    code="NOTE_CONTENT_REQUIRED",
+    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+    message="Add some content before saving the note.",
+)
