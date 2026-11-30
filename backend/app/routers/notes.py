@@ -62,6 +62,41 @@ def save_note(session: Session, *, user: User, content: str) -> NoteResponse:
     return NoteResponse(id=note.id, content=note.content, created_at=note.created_at)
 
 
+@router.get(
+    "/{id}",
+    responses={
+        SESSION_REQUIRED.status_code: {"description": SESSION_REQUIRED.message},
+        NOTE_NOT_FOUND.status_code: {"description": NOTE_NOT_FOUND.message},
+    },
+)
+def get_note(
+    id: str,
+    user: Annotated[User, Depends(current_user)],
+    session: Annotated[Session, Depends(get_db)],
+) -> NoteResponse:
+    """AC-020: read one note's full plain-text content; refused for another user's note."""
+    return fetch_note(session, user=user, note_id=id)
+
+
+def fetch_note(session: Session, *, user: User, note_id: str) -> NoteResponse:
+    """The logic behind GET /notes/{id}, callable directly from the unit tests.
+
+    AC-020: the full plain-text content of a note the caller owns is returned as-is.
+    A note that does not exist, or that belongs to someone else, is refused with the
+    same NOTE_NOT_FOUND response: the caller is never told the note exists under
+    another account.
+    """
+    note = session.scalars(
+        select(Note).where(Note.id == note_id, Note.user_id == str(user.id))
+    ).first()
+    if note is None:
+        raise HTTPException(
+            NOTE_NOT_FOUND.status_code,
+            detail={"code": NOTE_NOT_FOUND.code, "message": NOTE_NOT_FOUND.message},
+        )
+    return NoteResponse(id=note.id, content=note.content, created_at=note.created_at)
+
+
 @router.delete(
     "/{id}",
     status_code=204,

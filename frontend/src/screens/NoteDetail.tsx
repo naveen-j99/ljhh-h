@@ -175,7 +175,11 @@ export default function Screen() {
   const [activeId, setActiveId] = React.useState("n_4821");
   const [mode, setMode] = React.useState("read");
   const [draft, setDraft] = React.useState({ title: "", content: "" });
-  const [busy, setBusy] = React.useState(null); // 'saving' | 'loading' | 'deleting'
+  const [busy, setBusy] = React.useState(null); // 'saving' | 'deleting'
+  // AC-020: which note id is currently being fetched for the reading view, and the
+  // error (keyed by note id) when that fetch did not come back with its content.
+  const [loadingNoteId, setLoadingNoteId] = React.useState(null);
+  const [readError, setReadError] = React.useState(null); // { id, message }
   const [saveError, setSaveError] = React.useState(false);
   const [fieldErrors, setFieldErrors] = React.useState({});
   const [flash, setFlash] = React.useState(null); // { kind, text }
@@ -199,6 +203,49 @@ export default function Screen() {
     const t = setTimeout(fn, ms);
     timers.current.push(t);
   };
+
+  // AC-020: fetch one note's full plain-text content by id and drop it into the local
+  // copy of that note. Title, folder and tags are not part of this response -- they
+  // stay whatever the list already held -- only `content` (and when it was created)
+  // come from the server.
+  function loadNote(id) {
+    setLoadingNoteId(id);
+    setReadError(null);
+    api
+      .GET("/notes/{id}", { params: { path: { id } } })
+      .then(({ data, response }) => {
+        setLoadingNoteId((cur) => (cur === id ? null : cur));
+        if (response.status === 200 && data) {
+          setNotes((prev) =>
+            prev.map((n) =>
+              n.id === id ? { ...n, content: data.content, created_at: data.createdAt } : n,
+            ),
+          );
+          return;
+        }
+        setReadError({
+          id,
+          message: "We could not load this note. Check your connection and try again.",
+        });
+      })
+      .catch(() => {
+        setLoadingNoteId((cur) => (cur === id ? null : cur));
+        setReadError({
+          id,
+          message: "We could not load this note. Check your connection and try again.",
+        });
+      });
+  }
+
+  // AC-020: the note open when this screen first renders is itself a selection --
+  // fetch its full content from the server rather than show only the placeholder
+  // the list already had for it.
+  React.useEffect(() => {
+    loadNote(activeId);
+    // Only the note open when this screen mounts; later selections load through
+    // openNote below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const dialogOpen = confirmDelete || !!discardNext;
   React.useEffect(() => {
@@ -335,25 +382,18 @@ export default function Screen() {
 
   function openNote(id) {
     guard(() => {
-      setBusy("loading");
       setFlash(null);
       setSaveError(false);
       setFieldErrors({});
-      later(() => {
-        setActiveId(id);
-        setMode("read");
-        setBusy(null);
-      }, 420);
+      setActiveId(id);
+      setMode("read");
+      loadNote(id);
     });
   }
 
   function openForeign() {
     guard(() => {
-      setBusy("loading");
-      later(() => {
-        setBusy(null);
-        setDenied(FOREIGN_NOTE);
-      }, 420);
+      later(() => setDenied(FOREIGN_NOTE), 420);
     });
   }
 
@@ -759,6 +799,8 @@ export default function Screen() {
                   onClick={() => {
                     setDeleted(null);
                     setActiveId(next.id);
+                    setMode("read");
+                    loadNote(next.id);
                   }}
                 >
                   Open “{next.title.length > 28 ? next.title.slice(0, 28) + "…" : next.title}”
@@ -981,7 +1023,7 @@ export default function Screen() {
         <div className="mt-6 grid gap-6 lg:gap-0 lg:grid-cols-[minmax(0,1fr)_304px]">
           {/* reading / editing column */}
           <div className="min-w-0 lg:pr-8">
-            {busy === "loading" ? (
+            {mode === "read" && loadingNoteId === activeId ? (
               <div aria-live="polite">
                 <p
                   className="text-[12px] font-bold uppercase tracking-[0.12em]"
@@ -998,6 +1040,28 @@ export default function Screen() {
                     />
                   ))}
                 </div>
+              </div>
+            ) : mode === "read" && readError && readError.id === activeId ? (
+              <div
+                className="ob-rise px-4 py-4"
+                style={{ border: "2px solid " + ACCENT, borderRadius: R }}
+                role="alert"
+              >
+                <p
+                  className="flex items-center gap-2 text-[14px] font-bold"
+                  style={{ color: ACCENT }}
+                >
+                  <AlertCircle className="h-4 w-4" aria-hidden="true" />
+                  {readError.message}
+                </p>
+                <button
+                  type="button"
+                  className={btnCls + " mt-3"}
+                  style={btnPrimary}
+                  onClick={() => loadNote(activeId)}
+                >
+                  Try again
+                </button>
               </div>
             ) : mode === "read" ? (
               <article>
