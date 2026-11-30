@@ -160,6 +160,36 @@
         }
       }
     },
+    "/auth/logout": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Logout",
+        "description": "AC-006: revoke the current session so its token can no longer be used.\n\n`current_session` already refused a missing, expired or already-revoked session\n(AC-007, AC-008), so this only has to mark the row revoked.",
+        "operationId": "logout_auth_logout_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogoutResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in first."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/health": {
       "get": {
         "summary": "Health",
@@ -278,6 +308,18 @@
           "token"
         ],
         "title": "LoginResponse"
+      },
+      "LogoutResponse": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "default": "Signed out."
+          }
+        },
+        "type": "object",
+        "title": "LogoutResponse",
+        "description": "200 body of POST /auth/logout.\n\nAC-006: confirms the session was revoked; it carries nothing else because the\ncaller already knows which session it asked to end."
       },
       "RegisterRequest": {
         "properties": {

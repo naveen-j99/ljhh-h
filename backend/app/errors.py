@@ -47,3 +47,11 @@ INVALID_CREDENTIALS = ErrorCode(
     status_code=status.HTTP_401_UNAUTHORIZED,
     message="Wrong email or password.",
 )
+
+# AC-007 / AC-008: no session, an expired one, or one already revoked by logout -- the
+# caller is sent to sign in again before it can view or edit notes.
+SESSION_REQUIRED = ErrorCode(
+    code="SESSION_REQUIRED",
+    status_code=status.HTTP_401_UNAUTHORIZED,
+    message="Sign in first.",
+)

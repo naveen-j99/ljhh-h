@@ -59,3 +59,13 @@ class ConfirmResponse(ApiModel):
     """200 body of POST /auth/confirm."""
 
     confirmed: bool = True
+
+
+class LogoutResponse(ApiModel):
+    """200 body of POST /auth/logout.
+
+    AC-006: confirms the session was revoked; it carries nothing else because the
+    caller already knows which session it asked to end.
+    """
+
+    message: str = "Signed out."

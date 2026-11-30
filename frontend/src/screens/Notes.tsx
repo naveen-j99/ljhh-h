@@ -6,6 +6,8 @@ import * as UI from "@/lib/ui";
 import { Icons } from "@/lib/icons";
 import { brand } from "@/lib/brand";
 import { useNavigate } from "@/lib/navigate";
+import { api } from "@/api/client";
+import { clearSessionToken } from "@/lib/api";
 
 const {
   Input,
@@ -1223,9 +1225,18 @@ export default function Screen() {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setSignOutOpen(false);
-                  navigate("sign-in");
+                onClick={async () => {
+                  // AC-006: the session ends here and the user is sent back to sign in,
+                  // whether or not the server could be reached to revoke the token.
+                  try {
+                    await api.POST("/auth/logout", {});
+                  } catch {
+                    // Ignore: the local session is cleared below either way.
+                  } finally {
+                    clearSessionToken();
+                    setSignOutOpen(false);
+                    navigate("sign-in");
+                  }
                 }}
                 className={`${btnBase} ob-solid h-11 px-5`}
                 style={primaryBtn}

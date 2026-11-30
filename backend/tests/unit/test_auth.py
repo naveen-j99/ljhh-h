@@ -6,17 +6,28 @@ transport around them.
 """
 
 import secrets
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
+from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.auth import USER_ROLE, LoginRequest, ensure_user, login, verify_password
-from app.models import User
+from app.auth import (
+    USER_ROLE,
+    LoginRequest,
+    current_session,
+    current_user,
+    ensure_user,
+    login,
+    verify_password,
+)
+from app.models import User, UserSession
 from app.routers import auth as auth_router
 from app.routers.auth import confirm, register
+from app.routers.sessions import logout
 from app.schemas import ConfirmRequest, RegisterRequest
 
 
@@ -28,6 +39,19 @@ def _password() -> str:
 def _email() -> str:
     """A fresh address, already lowercase, long enough to double as a valid password."""
     return f"unit-{uuid4().hex[:12]}@example.com"
+
+
+def _credentials(token: str) -> HTTPAuthorizationCredentials:
+    return HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
+
+
+def _signed_in(db_session: Session) -> HTTPAuthorizationCredentials:
+    """A fresh user, signed in through the real login service."""
+    email = _email()
+    pw = _password()
+    ensure_user(db_session, email=email, password=pw, role=USER_ROLE)
+    response = login(LoginRequest(email=email, password=pw), db_session)
+    return _credentials(response.token)
 
 
 def test_ac001_creates_account_with_hashed_password(db_session: Session) -> None:
@@ -187,3 +211,93 @@ def test_ac005_unknown_email_and_wrong_password_give_the_same_refusal(
 
     assert unknown_email.value.status_code == wrong_password.value.status_code == 401
     assert unknown_email.value.detail == wrong_password.value.detail
+
+
+def test_ac006_logout_revokes_the_session(db_session: Session) -> None:
+    creds = _signed_in(db_session)
+    record = current_session(creds, db_session)
+
+    response = logout(record, db_session)
+
+    assert response.message
+    assert record.revoked_at is not None
+
+
+def test_ac006_a_revoked_session_can_no_longer_be_used(db_session: Session) -> None:
+    creds = _signed_in(db_session)
+    record = current_session(creds, db_session)
+    logout(record, db_session)
+
+    with pytest.raises(HTTPException) as excinfo:
+        current_session(creds, db_session)
+
+    assert excinfo.value.status_code == 401
+    assert excinfo.value.detail["code"] == "SESSION_REQUIRED"
+
+
+def test_ac007_rejects_a_session_past_its_expiry(db_session: Session) -> None:
+    creds = _signed_in(db_session)
+    record = current_session(creds, db_session)
+    record.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    db_session.flush()
+
+    with pytest.raises(HTTPException) as excinfo:
+        current_session(creds, db_session)
+
+    assert excinfo.value.status_code == 401
+    assert excinfo.value.detail["code"] == "SESSION_REQUIRED"
+
+
+def test_ac007_accepts_a_session_still_within_its_expiry(db_session: Session) -> None:
+    creds = _signed_in(db_session)
+
+    record = current_session(creds, db_session)
+
+    assert record.revoked_at is None
+
+
+def test_ac008_rejects_a_request_with_no_token(db_session: Session) -> None:
+    with pytest.raises(HTTPException) as excinfo:
+        current_session(None, db_session)
+
+    assert excinfo.value.status_code == 401
+    assert excinfo.value.detail["code"] == "SESSION_REQUIRED"
+
+
+def test_ac008_rejects_a_token_naming_an_unknown_session(db_session: Session) -> None:
+    bogus = _credentials(secrets.token_urlsafe(16))
+
+    with pytest.raises(HTTPException) as excinfo:
+        current_session(bogus, db_session)
+
+    assert excinfo.value.status_code == 401
+
+
+def test_ac008_current_user_is_refused_for_a_session_with_no_matching_user(
+    db_session: Session,
+) -> None:
+    orphan = UserSession(
+        id=str(uuid4()),
+        user_id=str(uuid4()),
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
+    )
+    db_session.add(orphan)
+    db_session.flush()
+
+    with pytest.raises(HTTPException) as excinfo:
+        current_user(orphan, db_session)
+
+    assert excinfo.value.status_code == 401
+    assert excinfo.value.detail["code"] == "SESSION_REQUIRED"
+
+
+def test_ac008_current_user_resolves_the_signed_in_user(db_session: Session) -> None:
+    email = _email()
+    pw = _password()
+    ensure_user(db_session, email=email, password=pw, role=USER_ROLE)
+    response = login(LoginRequest(email=email, password=pw), db_session)
+    record = current_session(_credentials(response.token), db_session)
+
+    user = current_user(record, db_session)
+
+    assert user.email == email

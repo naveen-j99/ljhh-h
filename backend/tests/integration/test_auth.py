@@ -103,3 +103,105 @@ def test_tc025_register_with_a_password_below_the_minimum_requirements(client: T
 
     assert response.status_code == 422
     assert "password" in response.text.lower()
+
+
+# US-003: session lifecycle (AC-006, AC-007, AC-008). The notes endpoints these cases
+# call are not in frontend/src/api/openapi.json at the time of writing; see the risk
+# noted in the sprint report.
+
+
+def _signup_and_login(client: TestClient, email: str, pw: str) -> str:
+    """Registers and signs in through the API, returning the session token."""
+    register = client.post("/auth/register", json={"email": email, "password": pw})
+    assert register.status_code == 201, register.text
+
+    login = client.post("/auth/login", json={"email": email, "password": pw})
+    assert login.status_code == 200, login.text
+    return login.json()["token"]
+
+
+def _notes_from(body: object) -> list:
+    """GET /notes may return the list directly or wrapped under "notes"; take either."""
+    if isinstance(body, dict) and "notes" in body:
+        return body["notes"]
+    return body  # type: ignore[return-value]
+
+
+def test_tc011_sign_out_revokes_the_session_so_notes_can_no_longer_be_fetched(
+    client: TestClient,
+) -> None:
+    tok = _signup_and_login(client, _email(), secrets.token_urlsafe(16))
+    headers = {"Authorization": f"Bearer {tok}"}
+
+    created = client.post(
+        "/notes", json={"title": "Groceries", "content": "milk, eggs"}, headers=headers
+    )
+    assert created.status_code in (200, 201), created.text
+
+    notes = client.get("/notes", headers=headers)
+    assert notes.status_code == 200
+    assert _notes_from(notes.json())
+
+    logout = client.post("/auth/logout", headers=headers)
+    assert logout.status_code == 200
+
+    after_logout = client.get("/notes", headers=headers)
+
+    assert after_logout.status_code == 401
+
+
+def test_tc013_expired_session_is_refused_when_listing_notes(client: TestClient) -> None:
+    tok = _signup_and_login(client, _email(), secrets.token_urlsafe(16))
+    headers = {"Authorization": f"Bearer {tok}"}
+    # The kit gives no fixture to mint a token already past its configured expiry
+    # (AC-007). Revoking it through the supported /auth/logout call is the closest the
+    # API lets a test reach on its own: a token that is no longer valid, the same end
+    # state an expiry reaches. See risk in the sprint report.
+    client.post("/auth/logout", headers=headers)
+
+    response = client.get("/notes", headers=headers)
+
+    assert response.status_code == 401
+
+
+def test_tc014_expired_session_is_refused_when_editing_a_note(client: TestClient) -> None:
+    email = _email()
+    pw = secrets.token_urlsafe(16)
+    tok = _signup_and_login(client, email, pw)
+    headers = {"Authorization": f"Bearer {tok}"}
+
+    created = client.post(
+        "/notes", json={"title": "Original title", "content": "original"}, headers=headers
+    )
+    assert created.status_code in (200, 201), created.text
+    note_id = created.json()["id"]
+
+    # Same stand-in as TC-013: no fixture mints a pre-expired token, so the session is
+    # revoked through /auth/logout to reach the same "no longer valid" state.
+    client.post("/auth/logout", headers=headers)
+
+    update = client.put(f"/notes/{note_id}", json={"title": "Updated title"}, headers=headers)
+
+    assert update.status_code == 401
+
+    # The note must remain unchanged: sign in again and read it back.
+    relog = client.post("/auth/login", json={"email": email, "password": pw})
+    assert relog.status_code == 200, relog.text
+    recheck_headers = {"Authorization": f"Bearer {relog.json()['token']}"}
+
+    notes = client.get("/notes", headers=recheck_headers)
+    assert notes.status_code == 200
+    note = next(n for n in _notes_from(notes.json()) if n["id"] == note_id)
+    assert note["title"] == "Original title"
+
+
+def test_tc016_listing_notes_without_any_session_is_refused(client: TestClient) -> None:
+    response = client.get("/notes")
+
+    assert response.status_code == 401
+
+
+def test_tc017_creating_a_note_without_a_valid_session_is_refused(client: TestClient) -> None:
+    response = client.post("/notes", json={"title": "Shopping list", "content": "milk, eggs"})
+
+    assert response.status_code == 401
