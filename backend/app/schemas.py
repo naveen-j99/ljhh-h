@@ -5,6 +5,8 @@ generated route returns until it has been implemented. Every model is an ApiMode
 so its JSON uses camelCase names (app/api_model.py).
 """
 
+from datetime import datetime
+
 from app.api_model import ApiModel
 
 
@@ -30,3 +32,60 @@ class UserRead(ApiModel):
     id: str
     email: str
     role: str
+
+
+class RegisterRequest(ApiModel):
+    """Body of POST /auth/register."""
+
+    email: str
+    password: str
+
+
+class RegisterResponse(ApiModel):
+    """201 body of POST /auth/register.
+
+    Generic on purpose (NFR-004): it never says whether the email already had an
+    account, only that a confirmation email is on its way when registration succeeds.
+    """
+
+    message: str = "Check your email to confirm your account."
+
+
+class ConfirmRequest(ApiModel):
+    """Body of POST /auth/confirm."""
+
+    token: str
+
+
+class ConfirmResponse(ApiModel):
+    """200 body of POST /auth/confirm."""
+
+    confirmed: bool = True
+
+
+class LogoutResponse(ApiModel):
+    """200 body of POST /auth/logout.
+
+    AC-006: confirms the session was revoked; it carries nothing else because the
+    caller already knows which session it asked to end.
+    """
+
+    message: str = "Signed out."
+
+
+class NoteCreateRequest(ApiModel):
+    """Body of POST /notes.
+
+    AC-013: `content` is always stored and shown as plain text, never interpreted as
+    rich-text markup, however the caller formats it.
+    """
+
+    content: str
+
+
+class NoteResponse(ApiModel):
+    """201 body of POST /notes, and the shape a note takes in the notes list (AC-011)."""
+
+    id: str
+    content: str
+    created_at: datetime

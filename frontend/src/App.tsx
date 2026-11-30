@@ -1,9 +1,50 @@
+import { useEffect, useState } from "react";
 import { NavLink, Navigate, Outlet, Route, Routes } from "react-router-dom";
 
 import SignIn from "@/screens/SignIn";
 import Register from "@/screens/Register";
 import Notes from "@/screens/Notes";
 import NoteDetail from "@/screens/NoteDetail";
+import { api } from "@/api/client";
+import { clearSessionToken, getSessionToken } from "@/lib/api";
+
+// AC-007 / AC-008: the notes pages need a session that is both present and still valid
+// on the server -- it may never have existed, have been revoked by sign-out, or have
+// reached its expiry. Any of those sends the user to Sign in before anything behind
+// this guard renders.
+function RequireSession() {
+  const [status, setStatus] = useState<"checking" | "ok" | "denied">(
+    getSessionToken() ? "checking" : "denied",
+  );
+
+  useEffect(() => {
+    if (status !== "checking") return;
+    let cancelled = false;
+    api
+      .GET("/auth/me")
+      .then(({ response }) => {
+        if (cancelled) return;
+        if (response.status === 200) {
+          setStatus("ok");
+        } else {
+          clearSessionToken();
+          setStatus("denied");
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        clearSessionToken();
+        setStatus("denied");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [status]);
+
+  if (status === "denied") return <Navigate to="/sign-in" replace />;
+  if (status === "checking") return null;
+  return <Outlet />;
+}
 
 const navLinkClass = ({ isActive }: { isActive: boolean }) =>
   [
@@ -51,8 +92,10 @@ export default function App() {
       <Route path="/sign-in" element={<SignIn />} />
       <Route path="/register" element={<Register />} />
       <Route element={<Shell />}>
-        <Route path="/notes" element={<Notes />} />
-        <Route path="/note-detail" element={<NoteDetail />} />
+        <Route element={<RequireSession />}>
+          <Route path="/notes" element={<Notes />} />
+          <Route path="/note-detail" element={<NoteDetail />} />
+        </Route>
       </Route>
       <Route path="*" element={<Navigate to="/sign-in" replace />} />
     </Routes>

@@ -18,14 +18,15 @@ from uuid import uuid4
 
 import bcrypt
 import jwt
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api_model import ApiModel
 from app.database import get_db
-from app.models import User
+from app.errors import INVALID_CREDENTIALS, SESSION_REQUIRED
+from app.models import User, UserSession
 
 ADMIN_ROLE = "admin"
 USER_ROLE = "user"
@@ -90,36 +91,77 @@ def ensure_user(session: Session, *, email: str, password: str, role: str) -> bo
     return True
 
 
-def issue_token(user: User) -> str:
+def issue_token(user: User, session: Session) -> str:
+    """AC-004: issue a token for a session row this call creates in `sessions`.
+
+    The token carries only the session's id (`jti`), not an expiry of its own: the
+    `sessions` row is the one place that says whether the session is still good
+    (AC-006, AC-007), so revoking or expiring it there is enough, with no need to
+    touch the token.
+    """
     now = datetime.now(UTC)
+    session_id = str(uuid4())
+    session.add(
+        UserSession(
+            id=session_id,
+            user_id=str(getattr(user, _KEY)),
+            expires_at=now + TOKEN_LIFETIME,
+        )
+    )
+    session.commit()
     claims = {
         "sub": str(getattr(user, _KEY)),
         "role": user.role,
+        "jti": session_id,
         "iat": now,
-        "exp": now + TOKEN_LIFETIME,
     }
     return jwt.encode(claims, _SECRET, algorithm=_ALGORITHM)
 
 
 def _refused() -> HTTPException:
     return HTTPException(
-        status.HTTP_401_UNAUTHORIZED,
-        "Sign in first.",
+        SESSION_REQUIRED.status_code,
+        detail={"code": SESSION_REQUIRED.code, "message": SESSION_REQUIRED.message},
         headers={"WWW-Authenticate": "Bearer"},
     )
 
 
-def current_user(
+def current_session(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
     session: Annotated[Session, Depends(get_db)],
-) -> User:
-    """The signed-in user. Add `Depends(current_user)` to any route that needs one."""
+) -> UserSession:
+    """The session a bearer token names, fresh from `sessions` on every request.
+
+    AC-008: no token at all is refused outright. AC-007: a token naming a session
+    whose `expires_at` has passed is refused. AC-006: a token naming a session
+    POST /auth/logout already revoked is refused the same way.
+    """
     if credentials is None:
         raise _refused()
     try:
         claims = jwt.decode(credentials.credentials, _SECRET, algorithms=[_ALGORITHM])
-        key = _KEY_COLUMN.type.python_type(claims["sub"])
-    except (jwt.PyJWTError, KeyError, TypeError, ValueError):
+        session_id = claims["jti"]
+    except (jwt.PyJWTError, KeyError):
+        raise _refused() from None
+    record = session.get(UserSession, session_id)
+    if record is None or record.revoked_at is not None:
+        raise _refused()
+    expires_at = record.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=UTC)
+    if expires_at < datetime.now(UTC):
+        raise _refused()
+    return record
+
+
+def current_user(
+    active_session: Annotated[UserSession, Depends(current_session)],
+    session: Annotated[Session, Depends(get_db)],
+) -> User:
+    """The signed-in user. Add `Depends(current_user)` to any route that needs one."""
+    try:
+        key = _KEY_COLUMN.type.python_type(active_session.user_id)
+    except (TypeError, ValueError):
         raise _refused() from None
     user = session.get(User, key)
     if user is None:
@@ -127,12 +169,31 @@ def current_user(
     return user
 
 
-@router.post("/login")
+@router.post(
+    "/login",
+    responses={
+        INVALID_CREDENTIALS.status_code: {"description": INVALID_CREDENTIALS.message},
+    },
+)
 def login(body: LoginRequest, session: Annotated[Session, Depends(get_db)]) -> LoginResponse:
-    user = find_user(session, body.email.strip())
+    """AC-004: issue an opaque session token for a matching email and password.
+
+    AC-005 / NFR-004: any mismatch -- unknown email or wrong password -- is refused with
+    the same INVALID_CREDENTIALS response, so the caller cannot tell the two apart.
+    """
+    email = body.email.strip().lower()
+    user = find_user(session, email)
     if user is None or not verify_password(body.password, user.password_hash or ""):
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Wrong email or password.")
-    return LoginResponse(token=issue_token(user))
+        # NFR-004: the body never says the password was wrong or that the email
+        # exists, so a caller cannot tell "no such account" from "wrong password".
+        raise HTTPException(
+            INVALID_CREDENTIALS.status_code,
+            detail={
+                "code": INVALID_CREDENTIALS.code,
+                "message": "Check your email and password and try again.",
+            },
+        )
+    return LoginResponse(token=issue_token(user, session))
 
 
 @router.get("/me")

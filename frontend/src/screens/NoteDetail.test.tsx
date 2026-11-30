@@ -1,0 +1,314 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import Screen from "./NoteDetail";
+
+vi.mock("@/lib/navigate", () => ({
+  useNavigate: () => vi.fn(),
+}));
+
+const postMock = vi.fn();
+const deleteMock = vi.fn();
+const getMock = vi.fn();
+vi.mock("@/api/client", () => ({
+  api: {
+    GET: (...args: unknown[]) => getMock(...args),
+    POST: (...args: unknown[]) => postMock(...args),
+    DELETE: (...args: unknown[]) => deleteMock(...args),
+  },
+}));
+
+// Starts a brand-new, unsaved note the way a signed-in user would: via "New note" on
+// the Note screen. This is the only note on this screen the API actually backs.
+//
+// Creating the note moves focus to the title field a tick later; waiting for that
+// here, once, keeps every test's typing in the content field from racing it.
+async function startNewNote() {
+  const user = userEvent.setup();
+  const { container } = render(<Screen />);
+  await user.click(screen.getByRole("button", { name: "New note" }));
+  await waitFor(() => expect(screen.getByLabelText("Title")).toHaveFocus());
+  await user.click(screen.getByLabelText("Text"));
+  return { user, container };
+}
+
+function clickSave(user: ReturnType<typeof userEvent.setup>) {
+  // Both the toolbar and the form footer carry a "Save changes" button; either
+  // triggers the same save.
+  const [button] = screen.getAllByRole("button", { name: "Save changes" });
+  return user.click(button);
+}
+
+describe("Note screen", () => {
+  beforeEach(() => {
+    postMock.mockReset();
+    deleteMock.mockReset();
+    getMock.mockReset();
+    // The screen fetches the open note's content as soon as it mounts (AC-020).
+    // Left unresolved by default so tests that do not care about that fetch are
+    // never raced by it; tests covering AC-020 queue their own response ahead of
+    // this with mockResolvedValueOnce / mockRejectedValueOnce.
+    getMock.mockImplementation(() => new Promise(() => {}));
+  });
+
+  it("[AC-012] prompts for content before an empty note can be saved, and nothing is stored", async () => {
+    const { user } = await startNewNote();
+
+    await clickSave(user);
+
+    expect(
+      await screen.findByText("A note needs some text before it can be saved."),
+    ).toBeInTheDocument();
+    expect(postMock).not.toHaveBeenCalled();
+  });
+
+  it("[AC-011] saves the plain-text content through the API and shows it as saved", async () => {
+    postMock.mockResolvedValueOnce({
+      data: {
+        id: "n_server_1",
+        content: "Pick up the dry cleaning",
+        createdAt: "2026-11-30T09:15:00Z",
+      },
+      error: undefined,
+      response: { status: 201, ok: true },
+    });
+    const { user } = await startNewNote();
+
+    await user.type(screen.getByLabelText("Text"), "Pick up the dry cleaning");
+    await clickSave(user);
+
+    await waitFor(() =>
+      expect(postMock).toHaveBeenCalledWith("/notes", {
+        body: { content: "Pick up the dry cleaning" },
+      }),
+    );
+    expect(await screen.findByText(/^Saved at /)).toBeInTheDocument();
+    expect(screen.getByText("Pick up the dry cleaning")).toBeInTheDocument();
+  });
+
+  it("[AC-013] stores and shows bold and bullet markup as plain text, with no rich-text rendering", async () => {
+    const typed = "**Important** reminder\n- call Dana\n- send the invoice";
+    postMock.mockResolvedValueOnce({
+      data: { id: "n_server_2", content: typed, createdAt: "2026-11-30T09:20:00Z" },
+      error: undefined,
+      response: { status: 201, ok: true },
+    });
+    const { user, container } = await startNewNote();
+
+    await user.type(screen.getByLabelText("Text"), typed);
+    await clickSave(user);
+
+    await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
+    expect(postMock).toHaveBeenCalledWith("/notes", { body: { content: typed } });
+    // The saved text, markup and line breaks included, is shown exactly as typed.
+    const pre = container.querySelector("pre");
+    expect(pre).not.toBeNull();
+    expect(pre?.textContent).toBe(typed);
+    // Nothing inside the note's own content turns the markup into actual bold text
+    // or a bullet list.
+    expect(pre?.querySelector("strong")).toBeNull();
+    expect(pre?.querySelector("b")).toBeNull();
+    expect(pre?.querySelector("ul")).toBeNull();
+    expect(pre?.querySelector("li")).toBeNull();
+  });
+
+  it("[AC-011] leaves the note unsaved and tells me the save failed when the request errors", async () => {
+    postMock.mockRejectedValueOnce(new Error("network error"));
+    const { user } = await startNewNote();
+
+    await user.type(screen.getByLabelText("Text"), "Something I do not want to lose");
+    await clickSave(user);
+
+    expect(
+      await screen.findByText("The connection dropped before we could save"),
+    ).toBeInTheDocument();
+    // Still in the editor, with every word typed still there.
+    expect(screen.getByLabelText("Text")).toHaveValue("Something I do not want to lose");
+  });
+
+  it("[AC-017] keeps the note and calls the API with nothing when I cancel the delete confirmation", async () => {
+    const user = userEvent.setup();
+    render(<Screen />);
+
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    expect(await screen.findByText("Delete this note?")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Keep the note" }));
+
+    expect(screen.queryByText("Delete this note?")).not.toBeInTheDocument();
+    expect(deleteMock).not.toHaveBeenCalled();
+    // The note is still open and unchanged.
+    expect(screen.getByText("Rate card — Pelham & Reed, FY27")).toBeInTheDocument();
+  });
+
+  it("[AC-016] removes the note from my account through the API when I confirm the delete", async () => {
+    deleteMock.mockResolvedValueOnce({
+      data: undefined,
+      error: undefined,
+      response: { status: 204, ok: true },
+    });
+    const user = userEvent.setup();
+    render(<Screen />);
+
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    await user.click(await screen.findByRole("button", { name: "Delete note" }));
+
+    await waitFor(() =>
+      expect(deleteMock).toHaveBeenCalledWith("/notes/{id}", {
+        params: { path: { id: "n_4821" } },
+      }),
+    );
+    expect(await screen.findByText("Note deleted")).toBeInTheDocument();
+    expect(
+      screen.getByText(/“Rate card — Pelham & Reed, FY27” is gone from your account/),
+    ).toBeInTheDocument();
+  });
+
+  it("[AC-016] shows the request in flight while the note is being deleted", async () => {
+    let resolveDelete: (value: unknown) => void = () => {};
+    deleteMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveDelete = resolve;
+        }),
+    );
+    const user = userEvent.setup();
+    render(<Screen />);
+
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    await user.click(await screen.findByRole("button", { name: "Delete note" }));
+
+    expect(await screen.findByText("Deleting")).toBeInTheDocument();
+
+    resolveDelete({ data: undefined, error: undefined, response: { status: 204, ok: true } });
+    expect(await screen.findByText("Note deleted")).toBeInTheDocument();
+  });
+
+  it("[AC-016] keeps the note and shows an error when the delete request fails", async () => {
+    deleteMock.mockRejectedValueOnce(new Error("network error"));
+    const user = userEvent.setup();
+    render(<Screen />);
+
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    await user.click(await screen.findByRole("button", { name: "Delete note" }));
+
+    expect(
+      await screen.findByText(
+        "We could not delete this note. Check your connection and try again.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Note deleted")).not.toBeInTheDocument();
+    // The confirmation dialog is still open so the user can try again or keep the note.
+    expect(screen.getByRole("button", { name: "Keep the note" })).toBeInTheDocument();
+  });
+
+  it("[AC-020] fetches the open note's full content by id as soon as the reading view loads", async () => {
+    getMock.mockResolvedValueOnce({
+      data: {
+        id: "n_4821",
+        content: "The full plain-text content the server holds for this note.",
+        createdAt: "2026-11-06T09:41:00Z",
+      },
+      error: undefined,
+      response: { status: 200, ok: true },
+    });
+
+    render(<Screen />);
+
+    expect(getMock).toHaveBeenCalledWith("/notes/{id}", { params: { path: { id: "n_4821" } } });
+    expect(
+      await screen.findByText("The full plain-text content the server holds for this note."),
+    ).toBeInTheDocument();
+  });
+
+  it("[AC-020] shows the note is loading while a selected note's content is being fetched", async () => {
+    const user = userEvent.setup();
+    render(<Screen />);
+
+    let resolveGet: (value: unknown) => void = () => {};
+    getMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveGet = resolve;
+        }),
+    );
+
+    // The rail with sibling notes renders twice (one layout for narrow screens, one
+    // for wide); either copy opens the same note.
+    const [kickoffLink] = screen.getAllByText("Kickoff call — Linnea Harkness, Vantage Freight");
+    await user.click(kickoffLink);
+
+    expect(await screen.findByText("Loading note…")).toBeInTheDocument();
+
+    resolveGet({
+      data: {
+        id: "n_4777",
+        content: "Called Linnea this morning about the depot handover.",
+        createdAt: "2026-11-24T11:05:00Z",
+      },
+      error: undefined,
+      response: { status: 200, ok: true },
+    });
+
+    expect(
+      await screen.findByText("Called Linnea this morning about the depot handover."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Loading note…")).not.toBeInTheDocument();
+  });
+
+  it("[AC-020] displays the full plain-text content of the note I select from the list", async () => {
+    const user = userEvent.setup();
+    render(<Screen />);
+    getMock.mockResolvedValueOnce({
+      data: {
+        id: "n_4810",
+        content: "Dana now owns the Mercer brief, handover notes attached.",
+        createdAt: "2026-11-28T08:20:00Z",
+      },
+      error: undefined,
+      response: { status: 200, ok: true },
+    });
+
+    const [handoverLink] = screen.getAllByText("Handover — Dana picks up the Mercer brief");
+    await user.click(handoverLink);
+
+    await waitFor(() =>
+      expect(getMock).toHaveBeenCalledWith("/notes/{id}", { params: { path: { id: "n_4810" } } }),
+    );
+    expect(
+      await screen.findByText("Dana now owns the Mercer brief, handover notes attached."),
+    ).toBeInTheDocument();
+  });
+
+  it("[AC-020] shows an error and lets me retry when fetching the selected note fails", async () => {
+    const user = userEvent.setup();
+    render(<Screen />);
+    getMock.mockRejectedValueOnce(new Error("network error"));
+
+    const [kickoffLink] = screen.getAllByText("Kickoff call — Linnea Harkness, Vantage Freight");
+    await user.click(kickoffLink);
+
+    expect(
+      await screen.findByText("We could not load this note. Check your connection and try again."),
+    ).toBeInTheDocument();
+
+    getMock.mockResolvedValueOnce({
+      data: {
+        id: "n_4777",
+        content: "Called Linnea this morning about the depot handover.",
+        createdAt: "2026-11-24T11:05:00Z",
+      },
+      error: undefined,
+      response: { status: 200, ok: true },
+    });
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(
+      await screen.findByText("Called Linnea this morning about the depot handover."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("We could not load this note. Check your connection and try again."),
+    ).not.toBeInTheDocument();
+  });
+});
