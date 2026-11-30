@@ -30,3 +30,32 @@ class UserRead(ApiModel):
     id: str
     email: str
     role: str
+
+
+class RegisterRequest(ApiModel):
+    """Body of POST /auth/register."""
+
+    email: str
+    password: str
+
+
+class RegisterResponse(ApiModel):
+    """201 body of POST /auth/register.
+
+    Generic on purpose (NFR-004): it never says whether the email already had an
+    account, only that a confirmation email is on its way when registration succeeds.
+    """
+
+    message: str = "Check your email to confirm your account."
+
+
+class ConfirmRequest(ApiModel):
+    """Body of POST /auth/confirm."""
+
+    token: str
+
+
+class ConfirmResponse(ApiModel):
+    """200 body of POST /auth/confirm."""
+
+    confirmed: bool = True

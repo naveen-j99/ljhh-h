@@ -1,0 +1,41 @@
+"""Error codes the routes in app/routers/ declare and raise.
+
+One constant per error an endpoint returns: its HTTP status and a short, generic
+message. Keeping them here, rather than inline in each route, means the same wording
+reaches every caller of a given failure and the OpenAPI document stays in sync with
+what the handler actually raises.
+"""
+
+from dataclasses import dataclass
+
+from fastapi import status
+
+
+@dataclass(frozen=True)
+class ErrorCode:
+    code: str
+    status_code: int
+    message: str
+
+
+# AC-002 / NFR-004: registration never reveals any account detail beyond the fact
+# that the email is already registered.
+EMAIL_ALREADY_REGISTERED = ErrorCode(
+    code="EMAIL_ALREADY_REGISTERED",
+    status_code=status.HTTP_409_CONFLICT,
+    message="This email is already registered.",
+)
+
+# AC-003: invalid email format or a password that misses the minimum requirements.
+INVALID_REGISTRATION = ErrorCode(
+    code="INVALID_REGISTRATION",
+    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+    message="Check the highlighted field and try again.",
+)
+
+# Raised by /auth/confirm when the token is unknown, already used, or expired.
+INVALID_CONFIRMATION_TOKEN = ErrorCode(
+    code="INVALID_CONFIRMATION_TOKEN",
+    status_code=status.HTTP_400_BAD_REQUEST,
+    message="This confirmation link is invalid or has expired.",
+)

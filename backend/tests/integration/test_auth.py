@@ -51,3 +51,55 @@ def test_the_seed_makes_its_users_once(db_session: Session) -> None:
 
     assert seed(db_session, settings) == 2
     assert seed(db_session, settings) == 0
+
+
+def test_tc020_register_with_valid_email_and_password(client: TestClient) -> None:
+    email = "newuser001@example.com"
+    pw = secrets.token_urlsafe(16)
+
+    response = client.post("/auth/register", json={"email": email, "password": pw})
+
+    assert response.status_code == 201
+    assert pw not in response.text
+
+    login = client.post("/auth/login", json={"email": email, "password": pw})
+
+    assert login.status_code == 200
+    assert "token" in login.json()
+
+
+def test_tc022_register_with_an_email_that_already_has_an_account(client: TestClient) -> None:
+    email = "duplicate@example.com"
+    first_pw = secrets.token_urlsafe(16)
+    first = client.post("/auth/register", json={"email": email, "password": first_pw})
+    assert first.status_code == 201
+
+    second_pw = secrets.token_urlsafe(16)
+    response = client.post("/auth/register", json={"email": email, "password": second_pw})
+
+    assert response.status_code == 409
+    body_text = response.text.lower()
+    assert "already registered" in body_text
+    # NFR-004: no other account detail (creation date, confirmation status, password
+    # information) is revealed alongside the generic refusal.
+    assert "confirm" not in body_text
+    assert "creat" not in body_text
+    assert "password" not in body_text
+
+
+def test_tc024_register_with_an_invalid_email_format(client: TestClient) -> None:
+    pw = secrets.token_urlsafe(16)
+
+    response = client.post("/auth/register", json={"email": "not-an-email", "password": pw})
+
+    assert response.status_code == 422
+    assert "email" in response.text.lower()
+
+
+def test_tc025_register_with_a_password_below_the_minimum_requirements(client: TestClient) -> None:
+    response = client.post(
+        "/auth/register", json={"email": "weakpass@example.com", "password": "123"}
+    )
+
+    assert response.status_code == 422
+    assert "password" in response.text.lower()
