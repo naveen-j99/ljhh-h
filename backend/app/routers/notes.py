@@ -1,20 +1,25 @@
-"""Note creation (US-005): POST /notes.
+"""Note creation and deletion (US-005, US-007): POST /notes, DELETE /notes/{id}.
 
 AC-011: a signed-in user saves a note and it is attached to their account.
 AC-012: content that is empty, or only whitespace, is refused rather than stored.
 AC-013: content is stored and returned exactly as typed, with no rich-text
 interpretation -- plain text in, plain text out.
+AC-016: a note the caller owns is fully removed: it no longer appears in the
+list, reading view or search results.
+AC-017: cancelling a delete keeps the note -- this is enforced by the frontend
+never calling the endpoint until the caller confirms, so a call always deletes.
 """
 
 from typing import Annotated
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import current_user
 from app.database import get_db
-from app.errors import NOTE_CONTENT_REQUIRED, SESSION_REQUIRED
+from app.errors import NOTE_CONTENT_REQUIRED, NOTE_NOT_FOUND, SESSION_REQUIRED
 from app.models import Note, User
 from app.schemas import NoteCreateRequest, NoteResponse
 
@@ -55,3 +60,45 @@ def save_note(session: Session, *, user: User, content: str) -> NoteResponse:
     session.commit()
     session.refresh(note)
     return NoteResponse(id=note.id, content=note.content, created_at=note.created_at)
+
+
+@router.delete(
+    "/{id}",
+    status_code=204,
+    responses={
+        SESSION_REQUIRED.status_code: {"description": SESSION_REQUIRED.message},
+        NOTE_NOT_FOUND.status_code: {"description": NOTE_NOT_FOUND.message},
+    },
+)
+def delete_note(
+    id: str,
+    user: Annotated[User, Depends(current_user)],
+    session: Annotated[Session, Depends(get_db)],
+) -> None:
+    """AC-016 / AC-017: remove a note the signed-in user owns."""
+    remove_note(session, user=user, note_id=id)
+
+
+def remove_note(session: Session, *, user: User, note_id: str) -> None:
+    """The logic behind DELETE /notes/{id}, callable directly from the unit tests.
+
+    AC-016: a note the caller owns is fully removed, so it no longer appears in
+    the list, reading view or search results -- a row deleted from `notes` is
+    gone from every one of those at once, since they all read from this table.
+    A note that does not exist, or that belongs to someone else, is refused with
+    the same NOTE_NOT_FOUND response: the caller is never told the note exists
+    under another account.
+    AC-017: cancelling the confirmation keeps the note -- enforced by the
+    frontend never calling this endpoint until the caller confirms, so every
+    call here is a confirmed delete and nothing is removed otherwise.
+    """
+    note = session.scalars(
+        select(Note).where(Note.id == note_id, Note.user_id == str(user.id))
+    ).first()
+    if note is None:
+        raise HTTPException(
+            NOTE_NOT_FOUND.status_code,
+            detail={"code": NOTE_NOT_FOUND.code, "message": NOTE_NOT_FOUND.message},
+        )
+    session.delete(note)
+    session.commit()

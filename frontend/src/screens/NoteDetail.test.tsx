@@ -9,8 +9,12 @@ vi.mock("@/lib/navigate", () => ({
 }));
 
 const postMock = vi.fn();
+const deleteMock = vi.fn();
 vi.mock("@/api/client", () => ({
-  api: { POST: (...args: unknown[]) => postMock(...args) },
+  api: {
+    POST: (...args: unknown[]) => postMock(...args),
+    DELETE: (...args: unknown[]) => deleteMock(...args),
+  },
 }));
 
 // Starts a brand-new, unsaved note the way a signed-in user would: via "New note" on
@@ -37,6 +41,7 @@ function clickSave(user: ReturnType<typeof userEvent.setup>) {
 describe("Note screen", () => {
   beforeEach(() => {
     postMock.mockReset();
+    deleteMock.mockReset();
   });
 
   it("[AC-012] prompts for content before an empty note can be saved, and nothing is stored", async () => {
@@ -112,5 +117,81 @@ describe("Note screen", () => {
     ).toBeInTheDocument();
     // Still in the editor, with every word typed still there.
     expect(screen.getByLabelText("Text")).toHaveValue("Something I do not want to lose");
+  });
+
+  it("[AC-017] keeps the note and calls the API with nothing when I cancel the delete confirmation", async () => {
+    const user = userEvent.setup();
+    render(<Screen />);
+
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    expect(await screen.findByText("Delete this note?")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Keep the note" }));
+
+    expect(screen.queryByText("Delete this note?")).not.toBeInTheDocument();
+    expect(deleteMock).not.toHaveBeenCalled();
+    // The note is still open and unchanged.
+    expect(screen.getByText("Rate card — Pelham & Reed, FY27")).toBeInTheDocument();
+  });
+
+  it("[AC-016] removes the note from my account through the API when I confirm the delete", async () => {
+    deleteMock.mockResolvedValueOnce({
+      data: undefined,
+      error: undefined,
+      response: { status: 204, ok: true },
+    });
+    const user = userEvent.setup();
+    render(<Screen />);
+
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    await user.click(await screen.findByRole("button", { name: "Delete note" }));
+
+    await waitFor(() =>
+      expect(deleteMock).toHaveBeenCalledWith("/notes/{id}", {
+        params: { path: { id: "n_4821" } },
+      }),
+    );
+    expect(await screen.findByText("Note deleted")).toBeInTheDocument();
+    expect(
+      screen.getByText(/“Rate card — Pelham & Reed, FY27” is gone from your account/),
+    ).toBeInTheDocument();
+  });
+
+  it("[AC-016] shows the request in flight while the note is being deleted", async () => {
+    let resolveDelete: (value: unknown) => void = () => {};
+    deleteMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveDelete = resolve;
+        }),
+    );
+    const user = userEvent.setup();
+    render(<Screen />);
+
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    await user.click(await screen.findByRole("button", { name: "Delete note" }));
+
+    expect(await screen.findByText("Deleting")).toBeInTheDocument();
+
+    resolveDelete({ data: undefined, error: undefined, response: { status: 204, ok: true } });
+    expect(await screen.findByText("Note deleted")).toBeInTheDocument();
+  });
+
+  it("[AC-016] keeps the note and shows an error when the delete request fails", async () => {
+    deleteMock.mockRejectedValueOnce(new Error("network error"));
+    const user = userEvent.setup();
+    render(<Screen />);
+
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    await user.click(await screen.findByRole("button", { name: "Delete note" }));
+
+    expect(
+      await screen.findByText(
+        "We could not delete this note. Check your connection and try again.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Note deleted")).not.toBeInTheDocument();
+    // The confirmation dialog is still open so the user can try again or keep the note.
+    expect(screen.getByRole("button", { name: "Keep the note" })).toBeInTheDocument();
   });
 });

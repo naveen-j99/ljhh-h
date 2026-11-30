@@ -63,3 +63,12 @@ NOTE_CONTENT_REQUIRED = ErrorCode(
     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
     message="Add some content before saving the note.",
 )
+
+# AC-016: deleting a note that does not exist, or that is not owned by the caller,
+# is refused rather than silently ignored -- it never reveals whether some other
+# account owns a note with that id.
+NOTE_NOT_FOUND = ErrorCode(
+    code="NOTE_NOT_FOUND",
+    status_code=status.HTTP_404_NOT_FOUND,
+    message="This note could not be found.",
+)

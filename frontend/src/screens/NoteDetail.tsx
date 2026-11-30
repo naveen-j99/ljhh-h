@@ -180,6 +180,7 @@ export default function Screen() {
   const [fieldErrors, setFieldErrors] = React.useState({});
   const [flash, setFlash] = React.useState(null); // { kind, text }
   const [confirmDelete, setConfirmDelete] = React.useState(false);
+  const [deleteError, setDeleteError] = React.useState(false);
   const [discardNext, setDiscardNext] = React.useState(null);
   const [denied, setDenied] = React.useState(null);
   const [deleted, setDeleted] = React.useState(null);
@@ -387,15 +388,29 @@ export default function Screen() {
   }
 
   function doDelete() {
+    // AC-016 / AC-017: the confirmation dialog only calls the API when the delete is
+    // confirmed here -- cancelling (handled by the dialog's own close/cancel button)
+    // never reaches this function, so the note is left untouched.
+    const removed = note;
+    setDeleteError(false);
     setBusy("deleting");
-    later(() => {
-      const removed = note;
-      setNotes((prev) => prev.filter((n) => n.id !== activeId));
-      setConfirmDelete(false);
-      setBusy(null);
-      setMode("read");
-      setDeleted({ title: removed.title, id: removed.id });
-    }, 500);
+    api
+      .DELETE("/notes/{id}", { params: { path: { id: activeId } } })
+      .then(({ response }) => {
+        setBusy(null);
+        if (response.status === 204) {
+          setNotes((prev) => prev.filter((n) => n.id !== activeId));
+          setConfirmDelete(false);
+          setMode("read");
+          setDeleted({ title: removed.title, id: removed.id });
+          return;
+        }
+        setDeleteError(true);
+      })
+      .catch(() => {
+        setBusy(null);
+        setDeleteError(true);
+      });
   }
 
   function changeFolder(value) {
@@ -604,6 +619,16 @@ export default function Screen() {
           >
             {opts.body}
           </p>
+          {opts.error ? (
+            <p
+              role="alert"
+              className="mt-4 flex items-start gap-1.5 text-[13px] leading-[1.5]"
+              style={{ color: ACCENT }}
+            >
+              <AlertCircle className="h-3.5 w-3.5 mt-[2px] shrink-0" aria-hidden="true" />
+              {opts.error}
+            </p>
+          ) : null}
           <div className="mt-6 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
             <button
               type="button"
@@ -807,7 +832,10 @@ export default function Screen() {
               type="button"
               className={btnCls}
               style={btnGhost}
-              onClick={() => setConfirmDelete(true)}
+              onClick={() => {
+                setDeleteError(false);
+                setConfirmDelete(true);
+              }}
             >
               <Trash className="h-4 w-4" aria-hidden="true" />
               Delete
@@ -1153,9 +1181,13 @@ export default function Screen() {
             cancelLabel: "Keep the note",
             confirmLabel: "Delete note",
             danger: true,
+            error: deleteError
+              ? "We could not delete this note. Check your connection and try again."
+              : null,
             confirm: doDelete,
             close: () => {
               setConfirmDelete(false);
+              setDeleteError(false);
               if (deleteBtnRef.current) deleteBtnRef.current.focus();
             },
           })
