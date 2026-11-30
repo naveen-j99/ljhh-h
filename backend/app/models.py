@@ -67,7 +67,10 @@ class UserSession(Base):
     __tablename__ = "sessions"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, nullable=False)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id"), nullable=False)
+    # No ForeignKey("users.id") here: current_user() (app/auth.py) must refuse a
+    # session that names no existing user with a 401, not a database error, so the
+    # column cannot refuse to hold a user_id the users table no longer has a row for.
+    user_id: Mapped[str] = mapped_column(String(36), nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(

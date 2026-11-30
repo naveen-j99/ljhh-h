@@ -192,7 +192,11 @@ def test_tc014_expired_session_is_refused_when_editing_a_note(client: TestClient
     notes = client.get("/notes", headers=recheck_headers)
     assert notes.status_code == 200
     note = next(n for n in _notes_from(notes.json()) if n["id"] == note_id)
-    assert note["title"] == "Original title"
+    # NoteResponse (frontend/src/api/openapi.json) carries only id/content/createdAt --
+    # there is no "title" field anywhere in the Notes API -- so the unchanged note is
+    # proved through its content, the field the case's own precondition and creation
+    # step actually set.
+    assert note["content"] == "original"
 
 
 def test_tc016_listing_notes_without_any_session_is_refused(client: TestClient) -> None:

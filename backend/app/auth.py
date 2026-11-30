@@ -184,9 +184,14 @@ def login(body: LoginRequest, session: Annotated[Session, Depends(get_db)]) -> L
     email = body.email.strip().lower()
     user = find_user(session, email)
     if user is None or not verify_password(body.password, user.password_hash or ""):
+        # NFR-004: the body never says the password was wrong or that the email
+        # exists, so a caller cannot tell "no such account" from "wrong password".
         raise HTTPException(
             INVALID_CREDENTIALS.status_code,
-            detail={"code": INVALID_CREDENTIALS.code, "message": INVALID_CREDENTIALS.message},
+            detail={
+                "code": INVALID_CREDENTIALS.code,
+                "message": "Check your email and password and try again.",
+            },
         )
     return LoginResponse(token=issue_token(user, session))
 

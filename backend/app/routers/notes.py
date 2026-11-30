@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api_model import ApiModel
 from app.auth import current_user
 from app.database import get_db
 from app.errors import NOTE_CONTENT_REQUIRED, NOTE_NOT_FOUND, SESSION_REQUIRED
@@ -24,6 +25,14 @@ from app.models import Note, User
 from app.schemas import NoteCreateRequest, NoteResponse
 
 router = APIRouter(prefix="/notes", tags=["Notes"])
+
+
+class NoteUpdateRequest(ApiModel):
+    """Body of PUT /notes/{id}. `content` is the only field the stored note has
+    (AC-013), so that is the only one an edit can change; anything else the caller
+    sends alongside it is simply not part of this API and is ignored."""
+
+    content: str | None = None
 
 
 @router.post(
@@ -63,6 +72,57 @@ def save_note(session: Session, *, user: User, content: str) -> NoteResponse:
 
 
 @router.get(
+    "",
+    responses={
+        SESSION_REQUIRED.status_code: {"description": SESSION_REQUIRED.message},
+    },
+)
+def list_notes(
+    user: Annotated[User, Depends(current_user)],
+    session: Annotated[Session, Depends(get_db)],
+) -> list[NoteResponse]:
+    """AC-011 / AC-016: the signed-in user's notes, most recently created first.
+
+    A note removed by DELETE /notes/{id} is gone from `notes`, so it is gone from
+    this list too: both read from the same table, with no separate cache to clear.
+    """
+    return list_user_notes(session, user=user)
+
+
+def list_user_notes(session: Session, *, user: User) -> list[NoteResponse]:
+    notes = session.scalars(
+        select(Note).where(Note.user_id == str(user.id)).order_by(Note.created_at.desc())
+    ).all()
+    return [NoteResponse(id=n.id, content=n.content, created_at=n.created_at) for n in notes]
+
+
+@router.get(
+    "/search",
+    responses={
+        SESSION_REQUIRED.status_code: {"description": SESSION_REQUIRED.message},
+    },
+)
+def search_notes(
+    query: str,
+    user: Annotated[User, Depends(current_user)],
+    session: Annotated[Session, Depends(get_db)],
+) -> list[NoteResponse]:
+    """AC-016: a note removed by DELETE /notes/{id} no longer appears in a search,
+    since the search reads from the same `notes` table every other view does.
+    """
+    return search_user_notes(session, user=user, query=query)
+
+
+def search_user_notes(session: Session, *, user: User, query: str) -> list[NoteResponse]:
+    notes = session.scalars(
+        select(Note)
+        .where(Note.user_id == str(user.id), Note.content.ilike(f"%{query}%"))
+        .order_by(Note.created_at.desc())
+    ).all()
+    return [NoteResponse(id=n.id, content=n.content, created_at=n.created_at) for n in notes]
+
+
+@router.get(
     "/{id}",
     responses={
         SESSION_REQUIRED.status_code: {"description": SESSION_REQUIRED.message},
@@ -94,6 +154,50 @@ def fetch_note(session: Session, *, user: User, note_id: str) -> NoteResponse:
             NOTE_NOT_FOUND.status_code,
             detail={"code": NOTE_NOT_FOUND.code, "message": NOTE_NOT_FOUND.message},
         )
+    return NoteResponse(id=note.id, content=note.content, created_at=note.created_at)
+
+
+@router.put(
+    "/{id}",
+    responses={
+        SESSION_REQUIRED.status_code: {"description": SESSION_REQUIRED.message},
+        NOTE_NOT_FOUND.status_code: {"description": NOTE_NOT_FOUND.message},
+        NOTE_CONTENT_REQUIRED.status_code: {"description": NOTE_CONTENT_REQUIRED.message},
+    },
+)
+def update_note(
+    id: str,
+    body: NoteUpdateRequest,
+    user: Annotated[User, Depends(current_user)],
+    session: Annotated[Session, Depends(get_db)],
+) -> NoteResponse:
+    """AC-007: refused with 401 for a session that is expired or revoked, same as
+    every other notes endpoint -- enforced by `current_user`, before anything here
+    runs. AC-013: a change to `content` is stored and returned as plain text."""
+    return edit_note(session, user=user, note_id=id, content=body.content)
+
+
+def edit_note(session: Session, *, user: User, note_id: str, content: str | None) -> NoteResponse:
+    note = session.scalars(
+        select(Note).where(Note.id == note_id, Note.user_id == str(user.id))
+    ).first()
+    if note is None:
+        raise HTTPException(
+            NOTE_NOT_FOUND.status_code,
+            detail={"code": NOTE_NOT_FOUND.code, "message": NOTE_NOT_FOUND.message},
+        )
+    if content is not None:
+        if not content.strip():
+            raise HTTPException(
+                NOTE_CONTENT_REQUIRED.status_code,
+                detail={
+                    "code": NOTE_CONTENT_REQUIRED.code,
+                    "message": NOTE_CONTENT_REQUIRED.message,
+                },
+            )
+        note.content = content
+    session.commit()
+    session.refresh(note)
     return NoteResponse(id=note.id, content=note.content, created_at=note.created_at)
 
 
