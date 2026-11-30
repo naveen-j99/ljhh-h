@@ -2,6 +2,445 @@
 openapi: 3.1.0
 info:
   title: ljhh h
-  version: architecture-v0
+  version: architecture-v1
   description: Designed API from the approved architecture (not extracted from code).
-paths: {}
+paths:
+  /auth/confirm:
+    post:
+      summary: Confirm email address using the emailed token.
+      description: Confirm email address using the emailed token.
+      operationId: post_auth_confirm
+      parameters: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              description: '{ token }'
+      responses:
+        '200':
+          description: '200 { confirmed: true }'
+  /auth/login:
+    post:
+      summary: Sign in; returns an opaque session token in the body on success, generic
+        failure otherwise.
+      description: Sign in; returns an opaque session token in the body on success,
+        generic failure otherwise.
+      operationId: post_auth_login
+      parameters: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              description: '{ email, password }'
+      responses:
+        '200':
+          description: 200 { token, expires_at } | 401 { message }
+  /auth/logout:
+    post:
+      summary: Revoke the current session so the token is no longer valid.
+      description: Revoke the current session so the token is no longer valid.
+      operationId: post_auth_logout
+      parameters: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              description: (empty)
+      responses:
+        '200':
+          description: '204'
+      security:
+      - bearerAuth: []
+  /auth/password-reset/confirm:
+    post:
+      summary: Set a new password using the emailed reset token.
+      description: Set a new password using the emailed reset token.
+      operationId: post_auth_password_reset_confirm
+      parameters: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              description: '{ token, password }'
+      responses:
+        '200':
+          description: 200 { message }
+  /auth/password-reset/request:
+    post:
+      summary: Request a password reset email; always responds generically to avoid
+        revealing whether the email exists.
+      description: Request a password reset email; always responds generically to
+        avoid revealing whether the email exists.
+      operationId: post_auth_password_reset_request
+      parameters: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              description: '{ email }'
+      responses:
+        '200':
+          description: 200 { message }
+  /auth/register:
+    post:
+      summary: Create an account with email and a password meeting minimum rules;
+        sends a confirmation email. Refuses duplicate/invalid
+      description: Create an account with email and a password meeting minimum rules;
+        sends a confirmation email. Refuses duplicate/invalid input with a generic
+        message.
+      operationId: post_auth_register
+      parameters: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              description: '{ email, password }'
+      responses:
+        '200':
+          description: 201 { message } (generic)
+  /folders:
+    get:
+      summary: List the user's folders.
+      description: List the user's folders.
+      operationId: get_folders
+      parameters: []
+      responses:
+        '200':
+          description: 200 [ { id, name } ]
+      security:
+      - bearerAuth: []
+    post:
+      summary: Create a folder.
+      description: Create a folder.
+      operationId: post_folders
+      parameters: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              description: '{ name }'
+      responses:
+        '200':
+          description: 201 { id, name }
+      security:
+      - bearerAuth: []
+  /folders/{id}:
+    delete:
+      summary: Delete a folder (its notes become unfiled).
+      description: Delete a folder (its notes become unfiled).
+      operationId: delete_folders_id
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: '204'
+      security:
+      - bearerAuth: []
+  /notes:
+    get:
+      summary: List the signed-in user's notes, most recently updated first; supports
+        folder and tag filters.
+      description: List the signed-in user's notes, most recently updated first; supports
+        folder and tag filters.
+      operationId: get_notes
+      parameters: []
+      responses:
+        '200':
+          description: 200 [ { id, title, snippet, folder_id, updated_at } ]
+      security:
+      - bearerAuth: []
+    post:
+      summary: Create a plain-text note owned by the signed-in user.
+      description: Create a plain-text note owned by the signed-in user.
+      operationId: post_notes
+      parameters: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              description: '{ content, title?, folder_id? }'
+      responses:
+        '200':
+          description: 201 { id, ... }
+      security:
+      - bearerAuth: []
+  /notes/search:
+    get:
+      summary: Full-text search across the signed-in user's own notes only.
+      description: Full-text search across the signed-in user's own notes only.
+      operationId: get_notes_search
+      parameters: []
+      responses:
+        '200':
+          description: 200 [ { id, title, snippet } ] (empty on no match)
+      security:
+      - bearerAuth: []
+  /notes/{id}:
+    get:
+      summary: Read one note's full content; refused if it belongs to another user.
+      description: Read one note's full content; refused if it belongs to another
+        user.
+      operationId: get_notes_id
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 200 { id, title, content, folder_id, tags } | 404
+      security:
+      - bearerAuth: []
+    put:
+      summary: Update a note the user owns (content, title, folder).
+      description: Update a note the user owns (content, title, folder).
+      operationId: put_notes_id
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              description: '{ content?, title?, folder_id? }'
+      responses:
+        '200':
+          description: 200 { id, ... }
+      security:
+      - bearerAuth: []
+    delete:
+      summary: Delete a note the user owns.
+      description: Delete a note the user owns.
+      operationId: delete_notes_id
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: '204'
+      security:
+      - bearerAuth: []
+  /notes/{id}/tags:
+    post:
+      summary: Add a tag to a note (creating the tag if new).
+      description: Add a tag to a note (creating the tag if new).
+      operationId: post_notes_id_tags
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              description: '{ name }'
+      responses:
+        '200':
+          description: 200 { tags }
+      security:
+      - bearerAuth: []
+  /notes/{id}/tags/{tag_id}:
+    delete:
+      summary: Remove a tag from a note.
+      description: Remove a tag from a note.
+      operationId: delete_notes_id_tags_tag_id
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: tag_id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: '204'
+      security:
+      - bearerAuth: []
+  /tags:
+    get:
+      summary: List the user's tags.
+      description: List the user's tags.
+      operationId: get_tags
+      parameters: []
+      responses:
+        '200':
+          description: 200 [ { id, name } ]
+      security:
+      - bearerAuth: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  schemas:
+    users:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        password_hash:
+          type: string
+        email_confirmed:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - email
+      - password_hash
+      - email_confirmed
+      - created_at
+    sessions:
+      type: object
+      properties:
+        token:
+          type: string
+        user_id:
+          type: string
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        revoked_at:
+          type: string
+          format: date-time
+      required:
+      - token
+      - user_id
+      - created_at
+      - expires_at
+    email_tokens:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        token_hash:
+          type: string
+        purpose:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+        used_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - user_id
+      - token_hash
+      - purpose
+      - expires_at
+    folders:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - user_id
+      - name
+      - created_at
+    notes:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        folder_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        content:
+          type: string
+        search_vector:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - user_id
+      - content
+      - created_at
+      - updated_at
+    tags:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+      required:
+      - id
+      - user_id
+      - name
+    note_tags:
+      type: object
+      properties:
+        note_id:
+          type: string
+          format: uuid
+        tag_id:
+          type: string
+          format: uuid
+      required:
+      - note_id
+      - tag_id

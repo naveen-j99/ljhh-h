@@ -7,7 +7,12 @@ Pushes to `main` run `.github/workflows/deploy.yml`, which builds the API image 
 <!-- sdlc:auto:end how-it-deploys -->
 
 <!-- sdlc:auto:start environments -->
-_No environments recorded._
+| Name | Service | Runtime | Scaling | Environment |
+|---|---|---|---|---|
+| Web SPA Host | AWS S3 + CloudFront (static SPA origin) | Static React 19 build | CDN edge cache | dev |
+| Notes API | AWS (ECS Fargate or App Runner) | FastAPI 0.115 on Python 3.12 / Uvicorn | 1 small task (modest scale, NFR-007) | dev |
+| Database | AWS RDS for PostgreSQL 16 | Managed PostgreSQL 16 | Single instance with automated backups | dev |
+| SMTP Email | External SMTP server (SaaS) | SMTP | Provider-managed | dev |
 <!-- sdlc:auto:end environments -->
 
 <!-- sdlc:auto:start live -->
@@ -15,5 +20,14 @@ _Not deployed yet._
 <!-- sdlc:auto:end live -->
 
 <!-- sdlc:auto:start topology -->
-_No deployment topology recorded._
+```mermaid
+graph LR
+  n_Web_SPA_Host["Web SPA Host<br/>AWS S3 + CloudFront (static SPA origin)"]
+  n_Notes_API["Notes API<br/>AWS (ECS Fargate or App Runner)"]
+  n_Database["Database<br/>AWS RDS for PostgreSQL 16"]
+  n_SMTP_Email["SMTP Email<br/>External SMTP server (SaaS)"]
+  n_Web_SPA_Host -->|"HTTPS"| n_Notes_API
+  n_Notes_API -->|"TLS (PostgreSQL wire)"| n_Database
+  n_Notes_API -->|"SMTP over TLS"| n_SMTP_Email
+```
 <!-- sdlc:auto:end topology -->
