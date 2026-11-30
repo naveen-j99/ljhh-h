@@ -1,7 +1,8 @@
-"""Registration service (US-001.1): password hashing, duplicate refusal, field validation.
+"""Registration (US-001.1) and sign-in (US-002.1) service logic.
 
 Calls the router functions directly against the test database session (tests/conftest.py)
-rather than through HTTP: this is the registration *service*, not the transport around it.
+rather than through HTTP: these are the registration and login *services*, not the
+transport around them.
 """
 
 import secrets
@@ -12,7 +13,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.auth import verify_password
+from app.auth import USER_ROLE, LoginRequest, ensure_user, login, verify_password
 from app.models import User
 from app.routers import auth as auth_router
 from app.routers.auth import confirm, register
@@ -128,3 +129,61 @@ def test_ac003_rejects_a_password_equal_to_the_email(db_session: Session) -> Non
 
     assert excinfo.value.status_code == 422
     assert excinfo.value.detail["field"] == "password"
+
+
+def test_ac004_signs_in_with_correct_credentials(db_session: Session) -> None:
+    email = _email()
+    pw = _password()
+    assert ensure_user(db_session, email=email, password=pw, role=USER_ROLE)
+
+    response = login(LoginRequest(email=email, password=pw), db_session)
+
+    assert response.token
+
+
+def test_ac004_signs_in_regardless_of_email_case(db_session: Session) -> None:
+    email = _email()
+    pw = _password()
+    ensure_user(db_session, email=email, password=pw, role=USER_ROLE)
+
+    response = login(LoginRequest(email=email.upper(), password=pw), db_session)
+
+    assert response.token
+
+
+def test_ac005_rejects_an_unknown_email(db_session: Session) -> None:
+    with pytest.raises(HTTPException) as excinfo:
+        login(LoginRequest(email=_email(), password=_password()), db_session)
+
+    assert excinfo.value.status_code == 401
+    # NFR-004: nothing beyond the generic refusal is revealed.
+    assert set(excinfo.value.detail) == {"code", "message"}
+
+
+def test_ac005_rejects_a_wrong_password(db_session: Session) -> None:
+    email = _email()
+    pw = _password()
+    ensure_user(db_session, email=email, password=pw, role=USER_ROLE)
+
+    with pytest.raises(HTTPException) as excinfo:
+        login(LoginRequest(email=email, password=pw + "x"), db_session)
+
+    assert excinfo.value.status_code == 401
+    assert set(excinfo.value.detail) == {"code", "message"}
+
+
+def test_ac005_unknown_email_and_wrong_password_give_the_same_refusal(
+    db_session: Session,
+) -> None:
+    """NFR-004: a caller cannot tell a wrong password from an unregistered email."""
+    email = _email()
+    pw = _password()
+    ensure_user(db_session, email=email, password=pw, role=USER_ROLE)
+
+    with pytest.raises(HTTPException) as unknown_email:
+        login(LoginRequest(email=_email(), password=pw), db_session)
+    with pytest.raises(HTTPException) as wrong_password:
+        login(LoginRequest(email=email, password=pw + "x"), db_session)
+
+    assert unknown_email.value.status_code == wrong_password.value.status_code == 401
+    assert unknown_email.value.detail == wrong_password.value.detail

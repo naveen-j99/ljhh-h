@@ -39,3 +39,11 @@ INVALID_CONFIRMATION_TOKEN = ErrorCode(
     status_code=status.HTTP_400_BAD_REQUEST,
     message="This confirmation link is invalid or has expired.",
 )
+
+# AC-005 / NFR-004: a sign-in that does not match an account is refused with a message
+# that never reveals whether the email exists.
+INVALID_CREDENTIALS = ErrorCode(
+    code="INVALID_CREDENTIALS",
+    status_code=status.HTTP_401_UNAUTHORIZED,
+    message="Wrong email or password.",
+)

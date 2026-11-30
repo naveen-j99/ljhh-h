@@ -1,16 +1,18 @@
-// @ts-nocheck -- generated from the approved design under its JS runtime contract; not hand-written TypeScript.
-/* eslint-disable @typescript-eslint/no-unused-vars */
+// Sign-in screen (US-002): submits email/password through the generated API client,
+// stores the returned session token and takes the user to their notes list on success
+// (AC-004), and shows a generic failure message on a refusal without revealing whether
+// the email has an account (AC-005, NFR-004).
 import React from "react";
 
-import { Icons } from "@/lib/icons";
+import { api } from "@/api/client";
 import { brand } from "@/lib/brand";
+import { setSessionToken } from "@/lib/api";
 import { useNavigate } from "@/lib/navigate";
-
-const { Search } = Icons;
 
 const PRODUCT = "ljhh h";
 const SCREEN = "Sign in";
-const mix = (colour, percent) => `color-mix(in srgb, ${colour} ${percent}%, transparent)`;
+const mix = (colour: string, percent: number) =>
+  `color-mix(in srgb, ${colour} ${percent}%, transparent)`;
 
 const STATUS = [
   {
@@ -54,10 +56,33 @@ export default function Screen() {
   const navigate = useNavigate();
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
-  const [signedIn, setSignedIn] = React.useState(false);
   const [resetHint, setResetHint] = React.useState(false);
+  const [submitting, setSubmitting] = React.useState(false);
+  const [formError, setFormError] = React.useState("");
   const rule = `2px solid ${brand.primaryColor}`;
   const field = { border: rule, borderRadius: brand.radius, height: 44 };
+
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setFormError("");
+    setSubmitting(true);
+    try {
+      const { data, response } = await api.POST("/auth/login", {
+        body: { email: email.trim(), password },
+      });
+
+      if (response.status === 200 && data) {
+        // AC-004: signed in, taken straight to the notes list.
+        setSessionToken(data.token);
+        navigate("notes");
+        return;
+      }
+      // AC-005 / NFR-004: generic message, regardless of whether the email exists.
+      setFormError("Wrong email or password.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
   return (
     <div
@@ -86,96 +111,87 @@ export default function Screen() {
             Only you can read the notes in this account. Sessions end after 14 days or when you sign
             out.
           </p>
-          {signedIn ? (
-            <div
-              role="status"
-              className="mt-10 px-4 py-3 text-sm font-semibold"
-              style={{ border: rule }}
+
+          {formError ? (
+            <p
+              role="alert"
+              className="mt-6 px-4 py-3 text-sm font-semibold"
+              style={{ border: rule, color: brand.accentColor }}
             >
-              <p>Signed in as {email}. Your notes are ready.</p>
-              <button
-                type="button"
-                onClick={() => navigate("notes")}
-                className="mt-3 h-11 w-full text-sm font-bold uppercase tracking-[0.16em] text-white"
-                style={{ backgroundColor: brand.primaryColor, borderRadius: brand.radius }}
+              {formError}
+            </p>
+          ) : null}
+
+          <form className="mt-10 space-y-5" onSubmit={handleSubmit} noValidate>
+            <div className="space-y-2">
+              <label
+                htmlFor="corp-email"
+                className="block text-[11px] font-bold uppercase tracking-[0.16em]"
               >
-                Open my notes
-              </button>
+                Email address
+              </label>
+              <input
+                id="corp-email"
+                type="email"
+                autoComplete="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="w-full bg-white px-3 text-sm outline-none focus:ring-2"
+                style={field}
+              />
             </div>
-          ) : (
-            <form
-              className="mt-10 space-y-5"
-              onSubmit={(e) => {
-                e.preventDefault();
-                setSignedIn(true);
-              }}
-            >
-              <div className="space-y-2">
+            <div className="space-y-2">
+              <div className="flex justify-between">
                 <label
-                  htmlFor="corp-email"
+                  htmlFor="corp-password"
                   className="block text-[11px] font-bold uppercase tracking-[0.16em]"
                 >
-                  Email address
+                  Password
                 </label>
-                <input
-                  id="corp-email"
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="w-full bg-white px-3 text-sm outline-none focus:ring-2"
-                  style={field}
-                />
+                <button
+                  type="button"
+                  onClick={() => setResetHint(true)}
+                  className="text-[11px] font-bold uppercase tracking-[0.16em] underline"
+                >
+                  Forgot password
+                </button>
               </div>
-              <div className="space-y-2">
-                <div className="flex justify-between">
-                  <label
-                    htmlFor="corp-password"
-                    className="block text-[11px] font-bold uppercase tracking-[0.16em]"
-                  >
-                    Password
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setResetHint(true)}
-                    className="text-[11px] font-bold uppercase tracking-[0.16em] underline"
-                  >
-                    Forgot password
-                  </button>
-                </div>
-                <input
-                  id="corp-password"
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full bg-white px-3 text-sm outline-none focus:ring-2"
-                  style={field}
-                />
-                {resetHint ? (
-                  <p role="status" className="text-xs" style={{ color: brand.neutralColor }}>
-                    A reset link goes to the email address above. Links expire 60 minutes after they
-                    are sent.
-                  </p>
-                ) : null}
-              </div>
-              <button
-                type="submit"
-                className="h-11 w-full text-sm font-bold uppercase tracking-[0.16em] text-white"
-                style={{ backgroundColor: brand.primaryColor, borderRadius: brand.radius }}
-              >
-                Sign in
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate("register")}
-                className="h-11 w-full text-sm font-bold uppercase tracking-[0.16em]"
-                style={{ border: rule, borderRadius: brand.radius }}
-              >
-                Create an account
-              </button>
-            </form>
-          )}
+              <input
+                id="corp-password"
+                type="password"
+                autoComplete="current-password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="w-full bg-white px-3 text-sm outline-none focus:ring-2"
+                style={field}
+              />
+              {resetHint ? (
+                <p role="status" className="text-xs" style={{ color: brand.neutralColor }}>
+                  A reset link goes to the email address above. Links expire 60 minutes after they
+                  are sent.
+                </p>
+              ) : null}
+            </div>
+            <button
+              type="submit"
+              disabled={submitting}
+              aria-busy={submitting}
+              className="h-11 w-full text-sm font-bold uppercase tracking-[0.16em] text-white disabled:opacity-50"
+              style={{ backgroundColor: brand.primaryColor, borderRadius: brand.radius }}
+            >
+              {submitting ? "Signing in…" : "Sign in"}
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate("register")}
+              className="h-11 w-full text-sm font-bold uppercase tracking-[0.16em]"
+              style={{ border: rule, borderRadius: brand.radius }}
+            >
+              Create an account
+            </button>
+          </form>
         </main>
 
         <section aria-label="Service status" className="px-10 py-12">

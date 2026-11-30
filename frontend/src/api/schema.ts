@@ -13,7 +13,13 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Login */
+        /**
+         * Login
+         * @description AC-004: issue an opaque session token for a matching email and password.
+         *
+         *     AC-005 / NFR-004: any mismatch -- unknown email or wrong password -- is refused with
+         *     the same INVALID_CREDENTIALS response, so the caller cannot tell the two apart.
+         */
         post: operations["login_auth_login_post"];
         delete?: never;
         options?: never;
@@ -214,6 +220,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["LoginResponse"];
                 };
+            };
+            /** @description Wrong email or password. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

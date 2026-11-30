@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from app.api_model import ApiModel
 from app.database import get_db
+from app.errors import INVALID_CREDENTIALS
 from app.models import User
 
 ADMIN_ROLE = "admin"
@@ -127,11 +128,25 @@ def current_user(
     return user
 
 
-@router.post("/login")
+@router.post(
+    "/login",
+    responses={
+        INVALID_CREDENTIALS.status_code: {"description": INVALID_CREDENTIALS.message},
+    },
+)
 def login(body: LoginRequest, session: Annotated[Session, Depends(get_db)]) -> LoginResponse:
-    user = find_user(session, body.email.strip())
+    """AC-004: issue an opaque session token for a matching email and password.
+
+    AC-005 / NFR-004: any mismatch -- unknown email or wrong password -- is refused with
+    the same INVALID_CREDENTIALS response, so the caller cannot tell the two apart.
+    """
+    email = body.email.strip().lower()
+    user = find_user(session, email)
     if user is None or not verify_password(body.password, user.password_hash or ""):
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Wrong email or password.")
+        raise HTTPException(
+            INVALID_CREDENTIALS.status_code,
+            detail={"code": INVALID_CREDENTIALS.code, "message": INVALID_CREDENTIALS.message},
+        )
     return LoginResponse(token=issue_token(user))
 
 

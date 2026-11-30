@@ -12,6 +12,7 @@
           "Auth"
         ],
         "summary": "Login",
+        "description": "AC-004: issue an opaque session token for a matching email and password.\n\nAC-005 / NFR-004: any mismatch -- unknown email or wrong password -- is refused with\nthe same INVALID_CREDENTIALS response, so the caller cannot tell the two apart.",
         "operationId": "login_auth_login_post",
         "requestBody": {
           "content": {
@@ -33,6 +34,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Wrong email or password."
           },
           "422": {
             "description": "Validation Error",
