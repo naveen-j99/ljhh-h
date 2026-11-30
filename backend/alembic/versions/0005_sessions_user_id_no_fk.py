@@ -24,6 +24,4 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.create_foreign_key(
-        "sessions_user_id_fkey", "sessions", "users", ["user_id"], ["id"]
-    )
+    op.create_foreign_key("sessions_user_id_fkey", "sessions", "users", ["user_id"], ["id"])
