@@ -191,6 +191,38 @@
       }
     },
     "/notes": {
+      "get": {
+        "tags": [
+          "Notes"
+        ],
+        "summary": "List Notes",
+        "description": "AC-011 / AC-016: the signed-in user's notes, most recently created first.\n\nA note removed by DELETE /notes/{id} is gone from `notes`, so it is gone from\nthis list too: both read from the same table, with no separate cache to clear.",
+        "operationId": "list_notes_notes_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/NoteResponse"
+                  },
+                  "type": "array",
+                  "title": "Response List Notes Notes Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in first."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
       "post": {
         "tags": [
           "Notes"
@@ -231,6 +263,61 @@
             "HTTPBearer": []
           }
         ]
+      }
+    },
+    "/notes/search": {
+      "get": {
+        "tags": [
+          "Notes"
+        ],
+        "summary": "Search Notes",
+        "description": "AC-016: a note removed by DELETE /notes/{id} no longer appears in a search,\nsince the search reads from the same `notes` table every other view does.",
+        "operationId": "search_notes_notes_search_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "query",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Query"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/NoteResponse"
+                  },
+                  "title": "Response Search Notes Notes Search Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in first."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/notes/{id}": {
@@ -283,6 +370,61 @@
                 }
               }
             }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Notes"
+        ],
+        "summary": "Update Note",
+        "description": "AC-007: refused with 401 for a session that is expired or revoked, same as\nevery other notes endpoint -- enforced by `current_user`, before anything here\nruns. AC-013: a change to `content` is stored and returned as plain text.",
+        "operationId": "update_note_notes__id__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in first."
+          },
+          "404": {
+            "description": "This note could not be found."
+          },
+          "422": {
+            "description": "Add some content before saving the note."
           }
         }
       },
@@ -501,6 +643,24 @@
         ],
         "title": "NoteResponse",
         "description": "201 body of POST /notes, and the shape a note takes in the notes list (AC-011)."
+      },
+      "NoteUpdateRequest": {
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          }
+        },
+        "type": "object",
+        "title": "NoteUpdateRequest",
+        "description": "Body of PUT /notes/{id}. `content` is the only field the stored note has\n(AC-013), so that is the only one an edit can change; anything else the caller\nsends alongside it is simply not part of this API and is ignored."
       },
       "RegisterRequest": {
         "properties": {

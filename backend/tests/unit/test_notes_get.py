@@ -54,6 +54,18 @@ def test_ac020_rejects_reading_a_note_owned_by_someone_else(db_session: Session)
     assert excinfo.value.detail["code"] == "NOTE_NOT_FOUND"
 
 
+def test_ac010_rejects_reading_a_note_owned_by_someone_else(db_session: Session) -> None:
+    alice = _user(db_session)
+    bob = _user(db_session)
+    saved = save_note(db_session, user=alice, content="Grocery list")
+
+    with pytest.raises(HTTPException) as excinfo:
+        fetch_note(db_session, user=bob, note_id=saved.id)
+
+    assert excinfo.value.status_code == 404
+    assert excinfo.value.detail["code"] == "NOTE_NOT_FOUND"
+
+
 def test_ac020_rejects_reading_an_unknown_note(db_session: Session) -> None:
     user = _user(db_session)
 

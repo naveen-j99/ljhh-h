@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import USER_ROLE, ensure_user, find_user
 from app.models import Note
-from app.routers.notes import save_note
+from app.routers.notes import list_user_notes, save_note, search_user_notes
 
 
 def _user(db_session: Session):
@@ -76,6 +76,31 @@ def test_ac012_nothing_invalid_is_stored_when_content_is_rejected(db_session: Se
 
     notes = db_session.scalars(select(Note).where(Note.user_id == str(user.id))).all()
     assert notes == []
+
+
+def test_ac009_lists_only_the_signed_in_users_notes(db_session: Session) -> None:
+    alice = _user(db_session)
+    bob = _user(db_session)
+    save_note(db_session, user=alice, content="Grocery list")
+    save_note(db_session, user=alice, content="Trip to Paris")
+    save_note(db_session, user=bob, content="Budget 2026")
+
+    alice_notes = list_user_notes(db_session, user=alice)
+
+    contents = {note.content for note in alice_notes}
+    assert contents == {"Grocery list", "Trip to Paris"}
+
+
+def test_ac009_search_returns_only_the_signed_in_users_matches(db_session: Session) -> None:
+    alice = _user(db_session)
+    bob = _user(db_session)
+    save_note(db_session, user=alice, content="Trip to Paris")
+    save_note(db_session, user=bob, content="Paris trip planning")
+
+    results = search_user_notes(db_session, user=alice, query="Paris")
+
+    contents = {note.content for note in results}
+    assert contents == {"Trip to Paris"}
 
 
 def test_ac013_formatting_markup_is_stored_and_returned_as_plain_text(

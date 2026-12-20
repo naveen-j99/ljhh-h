@@ -281,6 +281,26 @@ describe("Note screen", () => {
     ).toBeInTheDocument();
   });
 
+  it("[AC-010] shows the refusal result instead of content when the note belongs to another account", async () => {
+    getMock.mockResolvedValueOnce({
+      data: undefined,
+      error: { message: "This note could not be found." },
+      response: { status: 404, ok: false },
+    });
+
+    render(<Screen />);
+
+    // The note's own content is never shown for a request the server refused.
+    expect(
+      await screen.findByText("We could not load this note. Check your connection and try again."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Agreed with Marcus Pelham on 27 Nov. Rates hold until 30 Jun 2027.", {
+        exact: false,
+      }),
+    ).not.toBeInTheDocument();
+  });
+
   it("[AC-020] shows an error and lets me retry when fetching the selected note fails", async () => {
     const user = userEvent.setup();
     render(<Screen />);

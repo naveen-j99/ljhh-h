@@ -118,13 +118,41 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List Notes
+         * @description AC-011 / AC-016: the signed-in user's notes, most recently created first.
+         *
+         *     A note removed by DELETE /notes/{id} is gone from `notes`, so it is gone from
+         *     this list too: both read from the same table, with no separate cache to clear.
+         */
+        get: operations["list_notes_notes_get"];
         put?: never;
         /**
          * Create Note
          * @description AC-011 / AC-012 / AC-013: save a plain-text note for the signed-in user.
          */
         post: operations["create_note_notes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notes/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Notes
+         * @description AC-016: a note removed by DELETE /notes/{id} no longer appears in a search,
+         *     since the search reads from the same `notes` table every other view does.
+         */
+        get: operations["search_notes_notes_search_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -143,7 +171,13 @@ export interface paths {
          * @description AC-020: read one note's full plain-text content; refused for another user's note.
          */
         get: operations["get_note_notes__id__get"];
-        put?: never;
+        /**
+         * Update Note
+         * @description AC-007: refused with 401 for a session that is expired or revoked, same as
+         *     every other notes endpoint -- enforced by `current_user`, before anything here
+         *     runs. AC-013: a change to `content` is stored and returned as plain text.
+         */
+        put: operations["update_note_notes__id__put"];
         post?: never;
         /**
          * Delete Note
@@ -263,6 +297,16 @@ export interface components {
              * Format: date-time
              */
             createdAt: string;
+        };
+        /**
+         * NoteUpdateRequest
+         * @description Body of PUT /notes/{id}. `content` is the only field the stored note has
+         *     (AC-013), so that is the only one an edit can change; anything else the caller
+         *     sends alongside it is simply not part of this API and is ignored.
+         */
+        NoteUpdateRequest: {
+            /** Content */
+            content?: string | null;
         };
         /**
          * RegisterRequest
@@ -471,6 +515,33 @@ export interface operations {
             };
         };
     };
+    list_notes_notes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteResponse"][];
+                };
+            };
+            /** @description Sign in first. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     create_note_notes_post: {
         parameters: {
             query?: never;
@@ -506,6 +577,44 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    search_notes_notes_search_get: {
+        parameters: {
+            query: {
+                query: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteResponse"][];
+                };
+            };
+            /** @description Sign in first. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };
@@ -551,6 +660,53 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    update_note_notes__id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoteUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteResponse"];
+                };
+            };
+            /** @description Sign in first. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description This note could not be found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Add some content before saving the note. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

@@ -215,7 +215,11 @@ export default function Screen() {
   const hair = tint(P, 0.15);
   const rule2 = `2px solid ${P}`;
 
-  const [notes, setNotes] = React.useState(SEED_NOTES);
+  // AC-009: the list is never seeded locally -- it only ever holds what GET /notes
+  // returns for the signed-in user, so another account's notes can never appear here.
+  const [notes, setNotes] = React.useState([]);
+  const [notesLoading, setNotesLoading] = React.useState(true);
+  const [notesError, setNotesError] = React.useState(null);
   const [folders, setFolders] = React.useState(SEED_FOLDERS);
   const [tags, setTags] = React.useState(SEED_TAGS);
 
@@ -247,6 +251,51 @@ export default function Screen() {
   const folderInputRef = React.useRef(null);
   const confirmRef = React.useRef(null);
   const searchRef = React.useRef(null);
+
+  // AC-009: turn one of the signed-in user's own notes (id, content, createdAt --
+  // the only fields GET /notes ever returns) into the shape this screen renders.
+  // Folder and tags are not part of that response yet, so every fetched note is
+  // shown Unfiled and untagged rather than invented.
+  const mapServerNote = React.useCallback((n, i) => {
+    const text = (n.content || "").trim();
+    const first = text.split("\n")[0] || "";
+    const title = first.length > 52 ? `${first.slice(0, 52)}…` : first || "Untitled note";
+    return {
+      id: n.id,
+      ref: `NT-${String(i + 1).padStart(4, "0")}`,
+      folder_id: "f-inbox",
+      title,
+      content: n.content,
+      tags: [],
+      updated_at: n.createdAt,
+      created_at: n.createdAt,
+    };
+  }, []);
+
+  const loadNotes = React.useCallback(() => {
+    setNotesLoading(true);
+    setNotesError(null);
+    api
+      .GET("/notes")
+      .then(({ data, response }) => {
+        setNotesLoading(false);
+        if (response.status === 200 && data) {
+          setNotes(data.map(mapServerNote));
+          return;
+        }
+        setNotesError("We could not load your notes. Check your connection and try again.");
+      })
+      .catch(() => {
+        setNotesLoading(false);
+        setNotesError("We could not load your notes. Check your connection and try again.");
+      });
+  }, [mapServerNote]);
+
+  // AC-009: fetch the signed-in user's own notes as soon as this screen mounts.
+  React.useEffect(() => {
+    loadNotes();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Full-text search runs against the account's own notes; show the working state.
   React.useEffect(() => {
@@ -947,7 +996,46 @@ export default function Screen() {
             </p>
 
             <div className="mt-2 overflow-hidden" style={{ borderTop: rule2 }}>
-              {searching ? (
+              {notesLoading ? (
+                <div aria-live="polite">
+                  <p className={`${label} px-1 py-3`} style={{ color: N }}>
+                    Loading your notes…
+                  </p>
+                  <ul className="divide-y" style={{ borderColor: hair }} aria-hidden="true">
+                    {[0, 1, 2, 3].map((i) => (
+                      <li key={i} className="flex items-center gap-4 px-1 py-4">
+                        <span
+                          className="ob-pulse block h-3 w-10"
+                          style={{ backgroundColor: tint(P, 0.25) }}
+                        />
+                        <span
+                          className="ob-pulse block h-3 flex-1"
+                          style={{ backgroundColor: tint(P, 0.18) }}
+                        />
+                        <span
+                          className="ob-pulse hidden h-3 w-24 sm:block"
+                          style={{ backgroundColor: tint(P, 0.12) }}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : notesError ? (
+                <div className="px-1 py-10" role="alert">
+                  <p className="flex items-center gap-2 text-[14px] font-bold" style={{ color: A }}>
+                    <AlertCircle className="h-4 w-4" aria-hidden="true" />
+                    {notesError}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={loadNotes}
+                    className={`${btnBase} ob-solid mt-3 h-11 px-5`}
+                    style={primaryBtn}
+                  >
+                    Try again
+                  </button>
+                </div>
+              ) : searching ? (
                 <ul className="divide-y" style={{ borderColor: hair }}>
                   {[0, 1, 2, 3].map((i) => (
                     <li
