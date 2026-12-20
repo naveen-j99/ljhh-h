@@ -178,6 +178,8 @@ export interface paths {
          * @description AC-007: refused with 401 for a session that is expired or revoked, same as
          *     every other notes endpoint -- enforced by `current_user`, before anything here
          *     runs. AC-013: a change to `content` is stored and returned as plain text.
+         *     AC-021 / AC-023: `folder_id` moves, or (sent as null) removes, the note's folder;
+         *     omitting the field entirely leaves it unchanged.
          */
         put: operations["update_note_notes__id__put"];
         post?: never;
@@ -186,6 +188,50 @@ export interface paths {
          * @description AC-016 / AC-017: remove a note the signed-in user owns.
          */
         delete: operations["delete_note_notes__id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Folders
+         * @description AC-022: the signed-in user's folders.
+         */
+        get: operations["list_folders_folders_get"];
+        put?: never;
+        /**
+         * Create Folder
+         * @description AC-021: create a folder the signed-in user can then assign notes to.
+         */
+        post: operations["create_folder_folders_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/folders/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Folder
+         * @description AC-023: delete a folder the signed-in user owns; its notes become unfiled.
+         */
+        delete: operations["delete_folder_folders__id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -243,6 +289,32 @@ export interface components {
             /** Role */
             role: string;
         };
+        /**
+         * FolderCreateRequest
+         * @description Body of POST /folders.
+         *
+         *     AC-021: a folder always has a name; an empty or missing one is refused
+         *     (FOLDER_NAME_REQUIRED) rather than creating an unnamed folder.
+         */
+        FolderCreateRequest: {
+            /** Name */
+            name: string;
+        };
+        /**
+         * FolderResponse
+         * @description 201 body of POST /folders, and the shape a folder takes in GET /folders.
+         */
+        FolderResponse: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -294,6 +366,9 @@ export interface components {
          *     (there is no separate title field, so the content itself is the identifying text).
          *     It is optional here because a note freshly created has not yet been edited; the
          *     logic that fills it in is implemented alongside the notes list endpoint.
+         *     AC-021 / AC-023: `folder_id` names the folder the note currently belongs to, or is
+         *     absent/null when the note is unfiled -- set on creation, changed by PUT /notes/{id},
+         *     and cleared when that folder is deleted.
          */
         NoteResponse: {
             /** Id */
@@ -307,18 +382,26 @@ export interface components {
             createdAt: string;
             /** Updatedat */
             updatedAt?: string | null;
+            /** Folderid */
+            folderId?: string | null;
         };
         /**
          * NoteUpdateRequest
          * @description Body of PUT /notes/{id}.
          *
-         *     AC-014: `content` is the only field the stored note has, so it is the only one
-         *     an edit can change; anything else the caller sends alongside it is simply not
-         *     part of this API and is ignored.
+         *     AC-014: `content` is the only field the stored note had before this story, so it
+         *     was the only one an edit could change; anything else the caller sends alongside
+         *     it that this model does not declare is simply not part of this API and is
+         *     ignored.
+         *     AC-021 / AC-023: `folder_id` moves the note into a different folder, or -- sent as
+         *     `null` -- removes it from its current folder so it becomes unfiled. Omitting the
+         *     field entirely leaves the note's folder membership unchanged.
          */
         NoteUpdateRequest: {
             /** Content */
             content?: string | null;
+            /** Folderid */
+            folderId?: string | null;
         };
         /**
          * RegisterRequest
@@ -555,6 +638,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description This folder could not be found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -718,7 +808,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description This note could not be found. */
+            /** @description This folder could not be found. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -760,6 +850,125 @@ export interface operations {
                 content?: never;
             };
             /** @description This note could not be found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_folders_folders_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderResponse"][];
+                };
+            };
+            /** @description Sign in first. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_folder_folders_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FolderCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderResponse"];
+                };
+            };
+            /** @description A folder name is required. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sign in first. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_folder_folders__id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Sign in first. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description This folder could not be found. */
             404: {
                 headers: {
                     [name: string]: unknown;

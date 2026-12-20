@@ -25,13 +25,6 @@ const {
   CheckCircle,
 } = Icons;
 
-const FOLDERS = [
-  { id: "f_client", name: "Client work" },
-  { id: "f_admin", name: "Admin & invoices" },
-  { id: "f_read", name: "Reading list" },
-  { id: "f_arch", name: "Archive 2026" },
-];
-
 const TAG_LIBRARY = [
   "billing",
   "pelham-reed",
@@ -172,6 +165,10 @@ export default function Screen() {
   const R = brand.radius;
 
   const [notes, setNotes] = React.useState(INITIAL_NOTES);
+  // AC-021 / AC-022 / AC-023: the signed-in user's own folders, fetched from the
+  // server so this screen offers the same folders Notes.tsx does -- this note can
+  // be assigned to, moved between, or removed from any of them.
+  const [folders, setFolders] = React.useState([]);
   const [activeId, setActiveId] = React.useState("n_4821");
   const [mode, setMode] = React.useState("read");
   const [draft, setDraft] = React.useState({ title: "", content: "" });
@@ -217,7 +214,14 @@ export default function Screen() {
         if (response.status === 200 && data) {
           setNotes((prev) =>
             prev.map((n) =>
-              n.id === id ? { ...n, content: data.content, created_at: data.createdAt } : n,
+              n.id === id
+                ? {
+                    ...n,
+                    content: data.content,
+                    created_at: data.createdAt,
+                    folder_id: data.folderId ?? null,
+                  }
+                : n,
             ),
           );
           return;
@@ -246,6 +250,18 @@ export default function Screen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // AC-022: the folders this note can be filed into, fetched once this screen
+  // mounts. Folders are context for the note, not its own content, so a failed
+  // fetch simply leaves the list empty rather than blocking reading or editing it.
+  React.useEffect(() => {
+    api
+      .GET("/folders")
+      .then(({ data, response }) => {
+        if (response.status === 200 && data) setFolders(data);
+      })
+      .catch(() => {});
+  }, []);
+
   const dialogOpen = confirmDelete || !!discardNext;
   React.useEffect(() => {
     if (!dialogOpen) return;
@@ -257,7 +273,7 @@ export default function Screen() {
 
   const note = notes.find((n) => n.id === activeId);
   const folderName = note
-    ? (FOLDERS.find((f) => f.id === note.folder_id) || {}).name || "No folder"
+    ? (folders.find((f) => f.id === note.folder_id) || {}).name || "No folder"
     : "";
   const dirty =
     mode === "edit" && note && (draft.title !== note.title || draft.content !== note.content);
@@ -310,6 +326,7 @@ export default function Screen() {
                       content: saved.content,
                       created_at: saved.createdAt,
                       updated_at: saved.createdAt,
+                      folder_id: saved.folderId ?? null,
                       saved: true,
                     }
                   : n,
@@ -411,7 +428,7 @@ export default function Screen() {
     const fresh = {
       id,
       user_id: "u_1",
-      folder_id: note ? note.folder_id : "f_client",
+      folder_id: note ? note.folder_id : null,
       title: "Untitled note",
       content: "",
       created_at: stamp,
@@ -429,7 +446,7 @@ export default function Screen() {
       kind: "info",
       text:
         "New note started in " +
-        ((FOLDERS.find((f) => f.id === fresh.folder_id) || {}).name || "No folder") +
+        ((folders.find((f) => f.id === fresh.folder_id) || {}).name || "No folder") +
         ". It is not stored until you add text and save.",
     });
     later(() => titleRef.current && titleRef.current.focus(), 60);
@@ -461,21 +478,47 @@ export default function Screen() {
       });
   }
 
+  // AC-021 / AC-023: assign this note to a folder, move it to a different one, or
+  // clear its folder entirely (sent as `folderId: null`) through PUT /notes/{id} --
+  // the note's folder membership shown here only changes once the server confirms it.
   function changeFolder(value) {
     const nextFolder = value === "none" ? null : value;
-    setNotes((prev) =>
-      prev.map((n) =>
-        n.id === activeId
-          ? { ...n, folder_id: nextFolder, updated_at: new Date().toISOString() }
-          : n,
-      ),
-    );
-    setFlash({
-      kind: "ok",
-      text: nextFolder
-        ? "Moved to " + (FOLDERS.find((f) => f.id === nextFolder) || {}).name + "."
-        : "Taken out of its folder. It still shows in All notes.",
-    });
+    setBusy("movingFolder");
+    api
+      .PUT("/notes/{id}", {
+        params: { path: { id: activeId } },
+        body: { folderId: nextFolder },
+      })
+      .then(({ data, response }) => {
+        setBusy(null);
+        if (response.status === 200 && data) {
+          setNotes((prev) =>
+            prev.map((n) =>
+              n.id === activeId
+                ? { ...n, folder_id: data.folderId ?? null, updated_at: new Date().toISOString() }
+                : n,
+            ),
+          );
+          setFlash({
+            kind: "ok",
+            text: nextFolder
+              ? "Moved to " + (folders.find((f) => f.id === nextFolder) || {}).name + "."
+              : "Taken out of its folder. It still shows in All notes.",
+          });
+          return;
+        }
+        setFlash({
+          kind: "error",
+          text: "We could not move this note. Check your connection and try again.",
+        });
+      })
+      .catch(() => {
+        setBusy(null);
+        setFlash({
+          kind: "error",
+          text: "We could not move this note. Check your connection and try again.",
+        });
+      });
   }
 
   function addTag(e) {
@@ -975,12 +1018,21 @@ export default function Screen() {
             <div
               className="ob-rise mt-5 flex items-start gap-3 px-4 py-3"
               style={{
-                border: "2px solid " + (flash.kind === "ok" ? INK : HAIR),
+                border:
+                  "2px solid " +
+                  (flash.kind === "error" ? ACCENT : flash.kind === "ok" ? INK : HAIR),
                 borderRadius: R,
                 backgroundColor: TINT,
               }}
+              role={flash.kind === "error" ? "alert" : undefined}
             >
-              {flash.kind === "ok" ? (
+              {flash.kind === "error" ? (
+                <AlertCircle
+                  className="h-4 w-4 mt-[2px] shrink-0"
+                  style={{ color: ACCENT }}
+                  aria-hidden="true"
+                />
+              ) : flash.kind === "ok" ? (
                 <CheckCircle className="h-4 w-4 mt-[2px] shrink-0" aria-hidden="true" />
               ) : (
                 <FileText className="h-4 w-4 mt-[2px] shrink-0" aria-hidden="true" />
@@ -1311,8 +1363,9 @@ export default function Screen() {
             style={fieldStyle}
             value={note.folder_id || "none"}
             onChange={(e) => changeFolder(e.target.value)}
+            disabled={busy === "movingFolder"}
           >
-            {FOLDERS.map((f) => (
+            {folders.map((f) => (
               <option key={f.id} value={f.id}>
                 {f.name}
               </option>

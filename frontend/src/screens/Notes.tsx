@@ -32,15 +32,6 @@ const { Plus, Search, Check, X, ChevronRight, AlertCircle, CheckCircle } = Icons
 const NOW = new Date("2026-11-30T15:46:00");
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-const SEED_FOLDERS = [
-  { id: "f-inbox", name: "Inbox", created_at: "2026-01-04T09:00:00" },
-  { id: "f-clients", name: "Clients", created_at: "2026-01-04T09:02:00" },
-  { id: "f-board", name: "Board & governance", created_at: "2026-03-11T11:40:00" },
-  { id: "f-research", name: "Product research", created_at: "2026-05-02T08:20:00" },
-  { id: "f-hiring", name: "Hiring", created_at: "2026-09-18T14:05:00" },
-  { id: "f-archive", name: "Archive 2025", created_at: "2026-01-04T09:03:00" },
-];
-
 const SEED_TAGS = ["urgent", "follow-up", "pricing", "q4-review", "personal", "draft"];
 
 const SEED_NOTES = [
@@ -220,7 +211,9 @@ export default function Screen() {
   const [notes, setNotes] = React.useState([]);
   const [notesLoading, setNotesLoading] = React.useState(true);
   const [notesError, setNotesError] = React.useState(null);
-  const [folders, setFolders] = React.useState(SEED_FOLDERS);
+  // AC-021 / AC-022: the signed-in user's own folders, fetched from the server --
+  // never seeded locally, so a folder created elsewhere shows up here too.
+  const [folders, setFolders] = React.useState([]);
   const [tags, setTags] = React.useState(SEED_TAGS);
 
   const [query, setQuery] = React.useState("");
@@ -232,13 +225,14 @@ export default function Screen() {
   const [composerOpen, setComposerOpen] = React.useState(false);
   const [draftTitle, setDraftTitle] = React.useState("");
   const [draftContent, setDraftContent] = React.useState("");
-  const [draftFolder, setDraftFolder] = React.useState("f-inbox");
+  const [draftFolder, setDraftFolder] = React.useState("none");
   const [draftTags, setDraftTags] = React.useState([]);
   const [draftError, setDraftError] = React.useState("");
 
   const [folderFormOpen, setFolderFormOpen] = React.useState(false);
   const [folderName, setFolderName] = React.useState("");
   const [folderError, setFolderError] = React.useState("");
+  const [folderSaving, setFolderSaving] = React.useState(false);
 
   const [toast, setToast] = React.useState(null);
   const [deniedNotice, setDeniedNotice] = React.useState(true);
@@ -259,7 +253,8 @@ export default function Screen() {
   // tags are not part of that response yet, so every fetched note is shown Unfiled
   // and untagged rather than invented. The first line of the content is shown as the
   // title since GET /notes carries no separate title field -- enough to identify the
-  // note at a glance.
+  // note at a glance. AC-021: `folder_id` is the folder the server has this note
+  // filed under, or null when it is unfiled -- never invented locally.
   const mapServerNote = React.useCallback((n, i) => {
     const text = (n.content || "").trim();
     const first = text.split("\n")[0] || "";
@@ -267,7 +262,7 @@ export default function Screen() {
     return {
       id: n.id,
       ref: `NT-${String(i + 1).padStart(4, "0")}`,
-      folder_id: "f-inbox",
+      folder_id: n.folderId ?? null,
       title,
       content: n.content,
       tags: [],
@@ -295,9 +290,30 @@ export default function Screen() {
       });
   }, [mapServerNote]);
 
+  // AC-022: the signed-in user's own folders, fetched from the server -- a folder
+  // list that never shows another account's folders, and that this screen's filter
+  // and the note composer both read from.
+  const loadFolders = React.useCallback(() => {
+    api
+      .GET("/folders")
+      .then(({ data, response }) => {
+        if (response.status === 200 && data) setFolders(data);
+      })
+      .catch(() => {
+        // Folders are not this screen's primary content; leave the list as it was
+        // rather than block the notes list on a failed folders fetch.
+      });
+  }, []);
+
   // AC-009: fetch the signed-in user's own notes as soon as this screen mounts.
   React.useEffect(() => {
     loadNotes();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // AC-022: fetch the signed-in user's own folders as soon as this screen mounts.
+  React.useEffect(() => {
+    loadFolders();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -434,6 +450,9 @@ export default function Screen() {
     });
   };
 
+  // AC-021: create a folder through the server so it is available to file notes
+  // into from here or from the Note screen, and reflected the next time this
+  // screen (or any device signed in to this account) fetches GET /folders.
   const submitFolder = (e) => {
     e.preventDefault();
     const name = folderName.trim();
@@ -445,17 +464,30 @@ export default function Screen() {
       setFolderError(`You already have a folder called “${name}”. Pick another name.`);
       return;
     }
-    const id = `f-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
-    setFolders((cur) => cur.concat({ id, name, created_at: new Date().toISOString() }));
-    setFolderName("");
-    setFolderError("");
-    setFolderFormOpen(false);
-    setFolderFilter(id);
-    setDraftFolder(id);
-    setToast({
-      kind: "ok",
-      text: `Folder “${name}” created. Assign a note to it from the note editor.`,
-    });
+    setFolderSaving(true);
+    api
+      .POST("/folders", { body: { name } })
+      .then(({ data, response }) => {
+        setFolderSaving(false);
+        if (response.status === 201 && data) {
+          setFolders((cur) => cur.concat(data));
+          setFolderName("");
+          setFolderError("");
+          setFolderFormOpen(false);
+          setFolderFilter(data.id);
+          setDraftFolder(data.id);
+          setToast({
+            kind: "ok",
+            text: `Folder “${data.name}” created. Assign a note to it from the note editor.`,
+          });
+          return;
+        }
+        setFolderError("We could not create this folder. Check your connection and try again.");
+      })
+      .catch(() => {
+        setFolderSaving(false);
+        setFolderError("We could not create this folder. Check your connection and try again.");
+      });
   };
 
   const runSync = () => {
@@ -732,6 +764,7 @@ export default function Screen() {
                     className="ob-focus mt-1 h-11 w-full px-2 text-[14px]"
                     style={fieldStyle}
                   >
+                    <option value="none">No folder</option>
                     {folders.map((f) => (
                       <option key={f.id} value={f.id}>
                         {f.name}
@@ -848,10 +881,11 @@ export default function Screen() {
                 )}
                 <button
                   type="submit"
-                  className={`${btnBase} ob-solid mt-2 h-10 w-full px-3`}
+                  disabled={folderSaving}
+                  className={`${btnBase} ob-solid mt-2 h-10 w-full px-3 disabled:opacity-60`}
                   style={primaryBtn}
                 >
-                  Create folder
+                  {folderSaving ? "Creating…" : "Create folder"}
                 </button>
               </form>
             )}

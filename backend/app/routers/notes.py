@@ -20,8 +20,8 @@ from sqlalchemy.orm import Session
 
 from app.auth import current_user
 from app.database import get_db
-from app.errors import NOTE_CONTENT_REQUIRED, NOTE_NOT_FOUND, SESSION_REQUIRED
-from app.models import Note, User
+from app.errors import FOLDER_NOT_FOUND, NOTE_CONTENT_REQUIRED, NOTE_NOT_FOUND, SESSION_REQUIRED
+from app.models import Folder, Note, User
 from app.schemas import NoteCreateRequest, NoteResponse, NoteUpdateRequest
 
 router = APIRouter(prefix="/notes", tags=["Notes"])
@@ -65,6 +65,7 @@ def save_note(session: Session, *, user: User, content: str) -> NoteResponse:
         content=note.content,
         created_at=note.created_at,
         updated_at=note.updated_at,
+        folder_id=note.folder_id,
     )
 
 
@@ -72,6 +73,7 @@ def save_note(session: Session, *, user: User, content: str) -> NoteResponse:
     "",
     responses={
         SESSION_REQUIRED.status_code: {"description": SESSION_REQUIRED.message},
+        FOLDER_NOT_FOUND.status_code: {"description": FOLDER_NOT_FOUND.message},
     },
 )
 def list_notes(
@@ -96,15 +98,33 @@ def list_user_notes(
     """AC-018: the signed-in user's notes, most recently updated first. AC-019: a user
     with none yet gets an empty list, not an error.
 
-    `folder` and `tag` are accepted for forward compatibility with the API spec; the
-    data model has no folder or tag on a note yet, so they narrow nothing until a
-    later story adds one.
+    AC-022: `folder` narrows the list to notes assigned to that folder; it must name
+    a folder the signed-in user owns, refused with FOLDER_NOT_FOUND otherwise (never
+    revealing whether some other account owns a folder with that id).
+
+    `tag` is accepted for forward compatibility with the API spec; the data model has
+    no tag on a note yet, so it narrows nothing until a later story adds one.
     """
-    notes = session.scalars(
-        select(Note).where(Note.user_id == str(user.id)).order_by(Note.updated_at.desc())
-    ).all()
+    query = select(Note).where(Note.user_id == str(user.id))
+    if folder is not None:
+        owned = session.scalars(
+            select(Folder).where(Folder.id == folder, Folder.user_id == str(user.id))
+        ).first()
+        if owned is None:
+            raise HTTPException(
+                FOLDER_NOT_FOUND.status_code,
+                detail={"code": FOLDER_NOT_FOUND.code, "message": FOLDER_NOT_FOUND.message},
+            )
+        query = query.where(Note.folder_id == folder)
+    notes = session.scalars(query.order_by(Note.updated_at.desc())).all()
     return [
-        NoteResponse(id=n.id, content=n.content, created_at=n.created_at, updated_at=n.updated_at)
+        NoteResponse(
+            id=n.id,
+            content=n.content,
+            created_at=n.created_at,
+            updated_at=n.updated_at,
+            folder_id=n.folder_id,
+        )
         for n in notes
     ]
 
@@ -133,7 +153,13 @@ def search_user_notes(session: Session, *, user: User, query: str) -> list[NoteR
         .order_by(Note.updated_at.desc())
     ).all()
     return [
-        NoteResponse(id=n.id, content=n.content, created_at=n.created_at, updated_at=n.updated_at)
+        NoteResponse(
+            id=n.id,
+            content=n.content,
+            created_at=n.created_at,
+            updated_at=n.updated_at,
+            folder_id=n.folder_id,
+        )
         for n in notes
     ]
 
@@ -171,8 +197,16 @@ def fetch_note(session: Session, *, user: User, note_id: str) -> NoteResponse:
             detail={"code": NOTE_NOT_FOUND.code, "message": NOTE_NOT_FOUND.message},
         )
     return NoteResponse(
-        id=note.id, content=note.content, created_at=note.created_at, updated_at=note.updated_at
+        id=note.id,
+        content=note.content,
+        created_at=note.created_at,
+        updated_at=note.updated_at,
+        folder_id=note.folder_id,
     )
+
+
+_UNSET = object()
+"""Distinguishes 'folder_id omitted' (leave unchanged) from 'folder_id: null' (unfile)."""
 
 
 @router.put(
@@ -181,6 +215,7 @@ def fetch_note(session: Session, *, user: User, note_id: str) -> NoteResponse:
         SESSION_REQUIRED.status_code: {"description": SESSION_REQUIRED.message},
         NOTE_NOT_FOUND.status_code: {"description": NOTE_NOT_FOUND.message},
         NOTE_CONTENT_REQUIRED.status_code: {"description": NOTE_CONTENT_REQUIRED.message},
+        FOLDER_NOT_FOUND.status_code: {"description": FOLDER_NOT_FOUND.message},
     },
 )
 def update_note(
@@ -191,11 +226,21 @@ def update_note(
 ) -> NoteResponse:
     """AC-007: refused with 401 for a session that is expired or revoked, same as
     every other notes endpoint -- enforced by `current_user`, before anything here
-    runs. AC-013: a change to `content` is stored and returned as plain text."""
-    return edit_note(session, user=user, note_id=id, content=body.content)
+    runs. AC-013: a change to `content` is stored and returned as plain text.
+    AC-021 / AC-023: `folder_id` moves, or (sent as null) removes, the note's folder;
+    omitting the field entirely leaves it unchanged."""
+    folder_id = body.folder_id if "folder_id" in body.model_fields_set else _UNSET
+    return edit_note(session, user=user, note_id=id, content=body.content, folder_id=folder_id)
 
 
-def edit_note(session: Session, *, user: User, note_id: str, content: str | None) -> NoteResponse:
+def edit_note(
+    session: Session,
+    *,
+    user: User,
+    note_id: str,
+    content: str | None,
+    folder_id: str | None | object = _UNSET,
+) -> NoteResponse:
     note = session.scalars(
         select(Note).where(Note.id == note_id, Note.user_id == str(user.id))
     ).first()
@@ -215,10 +260,28 @@ def edit_note(session: Session, *, user: User, note_id: str, content: str | None
             )
         note.content = content
         note.updated_at = datetime.now(UTC)
+    if folder_id is not _UNSET:
+        if folder_id is not None:
+            owned = session.scalars(
+                select(Folder).where(Folder.id == folder_id, Folder.user_id == str(user.id))
+            ).first()
+            if owned is None:
+                raise HTTPException(
+                    FOLDER_NOT_FOUND.status_code,
+                    detail={
+                        "code": FOLDER_NOT_FOUND.code,
+                        "message": FOLDER_NOT_FOUND.message,
+                    },
+                )
+        note.folder_id = folder_id
     session.commit()
     session.refresh(note)
     return NoteResponse(
-        id=note.id, content=note.content, created_at=note.created_at, updated_at=note.updated_at
+        id=note.id,
+        content=note.content,
+        created_at=note.created_at,
+        updated_at=note.updated_at,
+        folder_id=note.folder_id,
     )
 
 

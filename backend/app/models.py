@@ -39,6 +39,23 @@ class EmailToken(Base):
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class Folder(Base):
+    """A folder (US-010): one row per folder POST /folders creates.
+
+    AC-021 / AC-022: scoped to the user that created it -- GET /folders and the
+    `folder` filter on GET /notes only ever look at rows this user owns.
+    """
+
+    __tablename__ = "folders"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, nullable=False)
+    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id"), nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 class Note(Base):
     """A plain-text note (US-005): one row per note POST /notes creates.
 
@@ -58,6 +75,13 @@ class Note(Base):
     # `created_at`'s value when the note is made, and bumped on every edit.
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    # AC-021 / AC-023: the folder this note currently belongs to, or null when the
+    # note is unfiled. Set on PUT /notes/{id} and cleared when that folder is
+    # deleted (DELETE /folders/{id}), so a note is never left pointing at a row
+    # that no longer exists.
+    folder_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("folders.id"), nullable=True
     )
 
 

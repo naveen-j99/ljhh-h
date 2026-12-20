@@ -91,20 +91,47 @@ class NoteResponse(ApiModel):
     (there is no separate title field, so the content itself is the identifying text).
     It is optional here because a note freshly created has not yet been edited; the
     logic that fills it in is implemented alongside the notes list endpoint.
+    AC-021 / AC-023: `folder_id` names the folder the note currently belongs to, or is
+    absent/null when the note is unfiled -- set on creation, changed by PUT /notes/{id},
+    and cleared when that folder is deleted.
     """
 
     id: str
     content: str
     created_at: datetime
     updated_at: datetime | None = None
+    folder_id: str | None = None
 
 
 class NoteUpdateRequest(ApiModel):
     """Body of PUT /notes/{id}.
 
-    AC-014: `content` is the only field the stored note has, so it is the only one
-    an edit can change; anything else the caller sends alongside it is simply not
-    part of this API and is ignored.
+    AC-014: `content` is the only field the stored note had before this story, so it
+    was the only one an edit could change; anything else the caller sends alongside
+    it that this model does not declare is simply not part of this API and is
+    ignored.
+    AC-021 / AC-023: `folder_id` moves the note into a different folder, or -- sent as
+    `null` -- removes it from its current folder so it becomes unfiled. Omitting the
+    field entirely leaves the note's folder membership unchanged.
     """
 
     content: str | None = None
+    folder_id: str | None = None
+
+
+class FolderCreateRequest(ApiModel):
+    """Body of POST /folders.
+
+    AC-021: a folder always has a name; an empty or missing one is refused
+    (FOLDER_NAME_REQUIRED) rather than creating an unnamed folder.
+    """
+
+    name: str
+
+
+class FolderResponse(ApiModel):
+    """201 body of POST /folders, and the shape a folder takes in GET /folders."""
+
+    id: str
+    name: str
+    created_at: datetime
