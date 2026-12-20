@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import USER_ROLE, ensure_user, find_user
 from app.models import Note
-from app.routers.notes import list_user_notes, save_note, search_user_notes
+from app.routers.notes import edit_note, list_user_notes, save_note, search_user_notes
 
 
 def _user(db_session: Session):
@@ -116,3 +116,81 @@ def test_ac013_formatting_markup_is_stored_and_returned_as_plain_text(
     stored = db_session.scalars(select(Note).where(Note.id == response.id)).first()
     assert stored is not None
     assert stored.content == markup
+
+
+def test_ac014_updates_the_stored_content(db_session: Session) -> None:
+    user = _user(db_session)
+    note = save_note(db_session, user=user, content="Buy milk")
+
+    response = edit_note(db_session, user=user, note_id=note.id, content="Buy almond milk and eggs")
+
+    assert response.content == "Buy almond milk and eggs"
+
+    stored = db_session.scalars(select(Note).where(Note.id == note.id)).first()
+    assert stored is not None
+    assert stored.content == "Buy almond milk and eggs"
+
+
+def test_ac014_the_updated_content_is_returned_on_a_later_read(db_session: Session) -> None:
+    user = _user(db_session)
+    note = save_note(db_session, user=user, content="Buy milk")
+
+    edit_note(db_session, user=user, note_id=note.id, content="Buy almond milk and eggs")
+
+    reread = db_session.scalars(select(Note).where(Note.id == note.id)).first()
+    assert reread is not None
+    assert reread.content == "Buy almond milk and eggs"
+
+
+def test_ac014_rejects_editing_a_note_owned_by_someone_else(db_session: Session) -> None:
+    owner = _user(db_session)
+    other = _user(db_session)
+    note = save_note(db_session, user=owner, content="Private thoughts")
+
+    with pytest.raises(HTTPException) as excinfo:
+        edit_note(db_session, user=other, note_id=note.id, content="Hacked content")
+
+    assert excinfo.value.status_code == 404
+    assert excinfo.value.detail["code"] == "NOTE_NOT_FOUND"
+
+    stored = db_session.scalars(select(Note).where(Note.id == note.id)).first()
+    assert stored is not None
+    assert stored.content == "Private thoughts"
+
+
+def test_ac014_rejects_an_unknown_note(db_session: Session) -> None:
+    user = _user(db_session)
+
+    with pytest.raises(HTTPException) as excinfo:
+        edit_note(db_session, user=user, note_id="does-not-exist", content="New content")
+
+    assert excinfo.value.status_code == 404
+    assert excinfo.value.detail["code"] == "NOTE_NOT_FOUND"
+
+
+def test_ac014_rejects_empty_content(db_session: Session) -> None:
+    user = _user(db_session)
+    note = save_note(db_session, user=user, content="Draft text")
+
+    with pytest.raises(HTTPException) as excinfo:
+        edit_note(db_session, user=user, note_id=note.id, content="   ")
+
+    assert excinfo.value.status_code == 422
+    assert excinfo.value.detail["code"] == "NOTE_CONTENT_REQUIRED"
+
+    stored = db_session.scalars(select(Note).where(Note.id == note.id)).first()
+    assert stored is not None
+    assert stored.content == "Draft text"
+
+
+def test_ac015_content_is_unchanged_when_no_update_is_made(db_session: Session) -> None:
+    user = _user(db_session)
+    note = save_note(db_session, user=user, content="Draft text")
+
+    first_read = db_session.scalars(select(Note).where(Note.id == note.id)).first()
+    second_read = db_session.scalars(select(Note).where(Note.id == note.id)).first()
+
+    assert first_read is not None
+    assert second_read is not None
+    assert first_read.content == "Draft text"
+    assert second_read.content == "Draft text"

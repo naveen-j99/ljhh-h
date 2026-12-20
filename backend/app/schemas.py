@@ -89,3 +89,14 @@ class NoteResponse(ApiModel):
     id: str
     content: str
     created_at: datetime
+
+
+class NoteUpdateRequest(ApiModel):
+    """Body of PUT /notes/{id}.
+
+    AC-014: `content` is the only field the stored note has, so it is the only one
+    an edit can change; anything else the caller sends alongside it is simply not
+    part of this API and is ignored.
+    """
+
+    content: str | None = None

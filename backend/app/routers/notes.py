@@ -17,22 +17,13 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api_model import ApiModel
 from app.auth import current_user
 from app.database import get_db
 from app.errors import NOTE_CONTENT_REQUIRED, NOTE_NOT_FOUND, SESSION_REQUIRED
 from app.models import Note, User
-from app.schemas import NoteCreateRequest, NoteResponse
+from app.schemas import NoteCreateRequest, NoteResponse, NoteUpdateRequest
 
 router = APIRouter(prefix="/notes", tags=["Notes"])
-
-
-class NoteUpdateRequest(ApiModel):
-    """Body of PUT /notes/{id}. `content` is the only field the stored note has
-    (AC-013), so that is the only one an edit can change; anything else the caller
-    sends alongside it is simply not part of this API and is ignored."""
-
-    content: str | None = None
 
 
 @router.post(

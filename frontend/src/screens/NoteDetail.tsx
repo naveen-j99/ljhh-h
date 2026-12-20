@@ -192,7 +192,6 @@ export default function Screen() {
   const [tagError, setTagError] = React.useState(null);
 
   const timers = React.useRef([]);
-  const failedOnce = React.useRef(false);
   const seq = React.useRef(4831);
   const dialogRef = React.useRef(null);
   const deleteBtnRef = React.useRef(null);
@@ -336,25 +335,34 @@ export default function Screen() {
       return;
     }
 
+    // AC-014: an edit to a note already on the server is saved through PUT
+    // /notes/{id}; the content that comes back is what is stored and shown the next
+    // time the note is opened.
     setBusy("saving");
-    later(() => {
-      if (!failedOnce.current) {
-        failedOnce.current = true;
+    api
+      .PUT("/notes/{id}", { params: { path: { id: activeId } }, body: { content } })
+      .then(({ data, response }) => {
+        setBusy(null);
+        if (response.status === 200 && data) {
+          const stamp = new Date().toISOString();
+          setNotes((prev) =>
+            prev.map((n) =>
+              n.id === activeId ? { ...n, title, content: data.content, updated_at: stamp } : n,
+            ),
+          );
+          setMode("read");
+          setFlash({
+            kind: "ok",
+            text: "Saved at " + fmtTime(stamp) + ". This is the version you will read next time.",
+          });
+          return;
+        }
+        setSaveError(true);
+      })
+      .catch(() => {
         setBusy(null);
         setSaveError(true);
-        return;
-      }
-      const stamp = new Date().toISOString();
-      setNotes((prev) =>
-        prev.map((n) => (n.id === activeId ? { ...n, title, content, updated_at: stamp } : n)),
-      );
-      setBusy(null);
-      setMode("read");
-      setFlash({
-        kind: "ok",
-        text: "Saved at " + fmtTime(stamp) + ". This is the version you will read next time.",
       });
-    }, 650);
   }
 
   function cancelEdit() {

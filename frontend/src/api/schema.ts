@@ -300,9 +300,11 @@ export interface components {
         };
         /**
          * NoteUpdateRequest
-         * @description Body of PUT /notes/{id}. `content` is the only field the stored note has
-         *     (AC-013), so that is the only one an edit can change; anything else the caller
-         *     sends alongside it is simply not part of this API and is ignored.
+         * @description Body of PUT /notes/{id}.
+         *
+         *     AC-014: `content` is the only field the stored note has, so it is the only one
+         *     an edit can change; anything else the caller sends alongside it is simply not
+         *     part of this API and is ignored.
          */
         NoteUpdateRequest: {
             /** Content */

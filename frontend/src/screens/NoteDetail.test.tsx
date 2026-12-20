@@ -11,10 +11,12 @@ vi.mock("@/lib/navigate", () => ({
 const postMock = vi.fn();
 const deleteMock = vi.fn();
 const getMock = vi.fn();
+const putMock = vi.fn();
 vi.mock("@/api/client", () => ({
   api: {
     GET: (...args: unknown[]) => getMock(...args),
     POST: (...args: unknown[]) => postMock(...args),
+    PUT: (...args: unknown[]) => putMock(...args),
     DELETE: (...args: unknown[]) => deleteMock(...args),
   },
 }));
@@ -45,6 +47,7 @@ describe("Note screen", () => {
     postMock.mockReset();
     deleteMock.mockReset();
     getMock.mockReset();
+    putMock.mockReset();
     // The screen fetches the open note's content as soon as it mounts (AC-020).
     // Left unresolved by default so tests that do not care about that fetch are
     // never raced by it; tests covering AC-020 queue their own response ahead of
@@ -201,6 +204,86 @@ describe("Note screen", () => {
     expect(screen.queryByText("Note deleted")).not.toBeInTheDocument();
     // The confirmation dialog is still open so the user can try again or keep the note.
     expect(screen.getByRole("button", { name: "Keep the note" })).toBeInTheDocument();
+  });
+
+  it("[AC-014] saves edited content through the API and shows it when the note is open again", async () => {
+    getMock.mockResolvedValueOnce({
+      data: {
+        id: "n_4821",
+        content: "The previously saved content, before any edits.",
+        createdAt: "2026-11-06T09:41:00Z",
+      },
+      error: undefined,
+      response: { status: 200, ok: true },
+    });
+    putMock.mockResolvedValueOnce({
+      data: {
+        id: "n_4821",
+        content: "Marcus confirmed the new rates by email this morning.",
+        createdAt: "2026-11-06T09:41:00Z",
+      },
+      error: undefined,
+      response: { status: 200, ok: true },
+    });
+    const user = userEvent.setup();
+    render(<Screen />);
+    expect(
+      await screen.findByText("The previously saved content, before any edits."),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Edit note" }));
+    // Starting an edit moves focus to the title field a tick later; waiting for that
+    // here keeps the typing below from being interrupted by it.
+    await waitFor(() => expect(screen.getByLabelText("Title")).toHaveFocus());
+    await user.clear(screen.getByLabelText("Text"));
+    await user.type(
+      screen.getByLabelText("Text"),
+      "Marcus confirmed the new rates by email this morning.",
+    );
+    await clickSave(user);
+
+    await waitFor(() =>
+      expect(putMock).toHaveBeenCalledWith("/notes/{id}", {
+        params: { path: { id: "n_4821" } },
+        body: { content: "Marcus confirmed the new rates by email this morning." },
+      }),
+    );
+    expect(
+      await screen.findByText("Marcus confirmed the new rates by email this morning."),
+    ).toBeInTheDocument();
+  });
+
+  it("[AC-015] discards unsaved edits and keeps the previously saved content when I leave without saving", async () => {
+    getMock.mockResolvedValueOnce({
+      data: {
+        id: "n_4821",
+        content: "The previously saved content, before any edits.",
+        createdAt: "2026-11-06T09:41:00Z",
+      },
+      error: undefined,
+      response: { status: 200, ok: true },
+    });
+    const user = userEvent.setup();
+    render(<Screen />);
+    expect(
+      await screen.findByText("The previously saved content, before any edits."),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Edit note" }));
+    await waitFor(() => expect(screen.getByLabelText("Title")).toHaveFocus());
+    await user.clear(screen.getByLabelText("Text"));
+    await user.type(screen.getByLabelText("Text"), "A change I will not save.");
+
+    const [cancelButton] = screen.getAllByRole("button", { name: "Cancel" });
+    await user.click(cancelButton);
+    expect(await screen.findByText("Discard your edits?")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Discard edits" }));
+
+    expect(screen.queryByText("Discard your edits?")).not.toBeInTheDocument();
+    expect(putMock).not.toHaveBeenCalled();
+    // The note's previously saved content is shown, the discarded change nowhere.
+    expect(screen.getByText("The previously saved content, before any edits.")).toBeInTheDocument();
+    expect(screen.queryByText("A change I will not save.")).not.toBeInTheDocument();
   });
 
   it("[AC-020] fetches the open note's full content by id as soon as the reading view loads", async () => {
