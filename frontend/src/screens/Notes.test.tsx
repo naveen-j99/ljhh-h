@@ -36,13 +36,25 @@ const EMPTY_FOLDERS_RESPONSE = {
   response: { status: 200, ok: true },
 };
 
-// This screen fetches both the signed-in user's notes (GET /notes) and their
-// folders (GET /folders) as soon as it mounts. Routes each call by path so a test
-// that only cares about one of them can set its response without racing the
-// other; folders default to an empty list unless a test overrides it.
-function routeGets({ notes, folders = () => Promise.resolve(EMPTY_FOLDERS_RESPONSE) }) {
+const EMPTY_TAGS_RESPONSE = {
+  data: [],
+  error: undefined,
+  response: { status: 200, ok: true },
+};
+
+// This screen fetches the signed-in user's notes (GET /notes), folders
+// (GET /folders) and tags (GET /tags) as soon as it mounts. Routes each call by
+// path so a test that only cares about one of them can set its response without
+// racing the others; folders and tags default to an empty list unless a test
+// overrides them.
+function routeGets({
+  notes,
+  folders = () => Promise.resolve(EMPTY_FOLDERS_RESPONSE),
+  tags = () => Promise.resolve(EMPTY_TAGS_RESPONSE),
+}) {
   getMock.mockImplementation((path: string) => {
     if (path === "/folders") return folders();
+    if (path === "/tags") return tags();
     return notes();
   });
 }
@@ -331,5 +343,114 @@ describe("My notes screen", () => {
 
     expect(screen.getByText("Call: Hollander renewal")).toBeInTheDocument();
     expect(screen.queryByText("Q4 board pack talking points")).not.toBeInTheDocument();
+  });
+
+  it("[AC-025] fetches the signed-in user's tags as soon as this screen mounts", async () => {
+    routeGets({
+      notes: () =>
+        Promise.resolve({ data: [], error: undefined, response: { status: 200, ok: true } }),
+      tags: () =>
+        Promise.resolve({
+          data: [
+            { id: "t-pricing", name: "pricing" },
+            { id: "t-urgent", name: "urgent" },
+          ],
+          error: undefined,
+          response: { status: 200, ok: true },
+        }),
+    });
+
+    render(<Screen />);
+
+    expect(getMock).toHaveBeenCalledWith("/tags");
+    expect(await screen.findByRole("button", { name: "pricing" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "urgent" })).toBeInTheDocument();
+  });
+
+  it("[AC-025] shows only my notes carrying the tag I filter by", async () => {
+    routeGets({
+      notes: () =>
+        Promise.resolve({
+          data: [
+            {
+              id: "n-pricing-1",
+              content: "Pricing experiment — per-seat vs usage\nTwo cohorts, four weeks.",
+              createdAt: "2026-11-20T16:30:00Z",
+              tags: [{ id: "t-pricing", name: "pricing" }],
+            },
+            {
+              id: "n-personal-1",
+              content: "Saturday — groceries and the car\nOlives, rye bread.",
+              createdAt: "2026-11-28T20:14:00Z",
+              tags: [{ id: "t-personal", name: "personal" }],
+            },
+          ],
+          error: undefined,
+          response: { status: 200, ok: true },
+        }),
+      tags: () =>
+        Promise.resolve({
+          data: [
+            { id: "t-pricing", name: "pricing" },
+            { id: "t-personal", name: "personal" },
+          ],
+          error: undefined,
+          response: { status: 200, ok: true },
+        }),
+    });
+    const user = userEvent.setup();
+    render(<Screen />);
+    expect(await screen.findByText("Pricing experiment — per-seat vs usage")).toBeInTheDocument();
+    expect(screen.getByText("Saturday — groceries and the car")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "pricing" }));
+
+    expect(screen.getByText("Pricing experiment — per-seat vs usage")).toBeInTheDocument();
+    expect(screen.queryByText("Saturday — groceries and the car")).not.toBeInTheDocument();
+  });
+
+  it("[AC-025] shows every note again once the tag filter is cleared", async () => {
+    routeGets({
+      notes: () =>
+        Promise.resolve({
+          data: [
+            {
+              id: "n-pricing-1",
+              content: "Pricing experiment — per-seat vs usage\nTwo cohorts, four weeks.",
+              createdAt: "2026-11-20T16:30:00Z",
+              tags: [{ id: "t-pricing", name: "pricing" }],
+            },
+            {
+              id: "n-personal-1",
+              content: "Saturday — groceries and the car\nOlives, rye bread.",
+              createdAt: "2026-11-28T20:14:00Z",
+              tags: [{ id: "t-personal", name: "personal" }],
+            },
+          ],
+          error: undefined,
+          response: { status: 200, ok: true },
+        }),
+      tags: () =>
+        Promise.resolve({
+          data: [
+            { id: "t-pricing", name: "pricing" },
+            { id: "t-personal", name: "personal" },
+          ],
+          error: undefined,
+          response: { status: 200, ok: true },
+        }),
+    });
+    const user = userEvent.setup();
+    render(<Screen />);
+    await screen.findByText("Pricing experiment — per-seat vs usage");
+
+    const pricingTag = screen.getByRole("button", { name: "pricing" });
+    await user.click(pricingTag);
+    expect(screen.queryByText("Saturday — groceries and the car")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "pricing" }));
+
+    expect(screen.getByText("Pricing experiment — per-seat vs usage")).toBeInTheDocument();
+    expect(screen.getByText("Saturday — groceries and the car")).toBeInTheDocument();
   });
 });

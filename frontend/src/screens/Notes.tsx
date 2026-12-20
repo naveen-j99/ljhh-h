@@ -32,8 +32,6 @@ const { Plus, Search, Check, X, ChevronRight, AlertCircle, CheckCircle } = Icons
 const NOW = new Date("2026-11-30T15:46:00");
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-const SEED_TAGS = ["urgent", "follow-up", "pricing", "q4-review", "personal", "draft"];
-
 const SEED_NOTES = [
   {
     id: "n-0241",
@@ -214,7 +212,10 @@ export default function Screen() {
   // AC-021 / AC-022: the signed-in user's own folders, fetched from the server --
   // never seeded locally, so a folder created elsewhere shows up here too.
   const [folders, setFolders] = React.useState([]);
-  const [tags, setTags] = React.useState(SEED_TAGS);
+  // AC-025: the signed-in user's distinct tags, fetched from the server -- never
+  // seeded locally, so a tag added elsewhere (or on the Note screen) shows up here
+  // as a filter too.
+  const [tags, setTags] = React.useState([]);
 
   const [query, setQuery] = React.useState("");
   const [searching, setSearching] = React.useState(false);
@@ -249,12 +250,13 @@ export default function Screen() {
   // AC-018: turn one of the signed-in user's own notes (id, content, createdAt and,
   // once it has been edited, updatedAt) into the shape this screen renders and sorts
   // by. When a note has never been updated, updatedAt is absent, so createdAt stands
-  // in for it -- it is still the most recent (only) change to that note. Folder and
-  // tags are not part of that response yet, so every fetched note is shown Unfiled
-  // and untagged rather than invented. The first line of the content is shown as the
-  // title since GET /notes carries no separate title field -- enough to identify the
-  // note at a glance. AC-021: `folder_id` is the folder the server has this note
-  // filed under, or null when it is unfiled -- never invented locally.
+  // in for it -- it is still the most recent (only) change to that note. The first
+  // line of the content is shown as the title since GET /notes carries no separate
+  // title field -- enough to identify the note at a glance. AC-021: `folder_id` is
+  // the folder the server has this note filed under, or null when it is unfiled --
+  // never invented locally. AC-024 / AC-026: `tags` is the list of names the server
+  // currently has on this note, so a tag added or removed on the Note screen is
+  // reflected here the next time this list is fetched.
   const mapServerNote = React.useCallback((n, i) => {
     const text = (n.content || "").trim();
     const first = text.split("\n")[0] || "";
@@ -265,7 +267,7 @@ export default function Screen() {
       folder_id: n.folderId ?? null,
       title,
       content: n.content,
-      tags: [],
+      tags: (n.tags || []).map((t) => t.name),
       updated_at: n.updatedAt || n.createdAt,
       created_at: n.createdAt,
     };
@@ -314,6 +316,23 @@ export default function Screen() {
   // AC-022: fetch the signed-in user's own folders as soon as this screen mounts.
   React.useEffect(() => {
     loadFolders();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // AC-025: the signed-in user's distinct tags, fetched from the server -- a failed
+  // fetch simply leaves the filter list as it was rather than block the notes list.
+  const loadTags = React.useCallback(() => {
+    api
+      .GET("/tags")
+      .then(({ data, response }) => {
+        if (response.status === 200 && data) setTags(data.map((t) => t.name));
+      })
+      .catch(() => {});
+  }, []);
+
+  // AC-025: fetch the signed-in user's own tags as soon as this screen mounts.
+  React.useEffect(() => {
+    loadTags();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -82,6 +82,44 @@ class Note(Base):
     # that no longer exists.
     folder_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("folders.id"), nullable=True
+    )
+
+
+class Tag(Base):
+    """A tag (US-011): one row per distinct tag name the signed-in user has used.
+
+    AC-024: created the first time POST /notes/{id}/tags names a tag the user has
+    never used before, and reused (by name, scoped to `user_id`) every time after --
+    two users, or the same user twice, never share a row even with the same `name`.
+    """
+
+    __tablename__ = "tags"
+    __table_args__ = (UniqueConstraint("user_id", "name", name="uq_tags_user_id_name"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, nullable=False)
+    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id"), nullable=False)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class NoteTag(Base):
+    """Links a note to a tag it carries (US-011): one row per note/tag pair.
+
+    AC-024: POST /notes/{id}/tags adds a row here. AC-025: GET /notes?tag= and
+    GET /tags both read it to say which notes carry a tag. AC-026: DELETE
+    /notes/{id}/tags/{tag_id} removes the row, so the note no longer carries that
+    tag anywhere this table is read.
+    """
+
+    __tablename__ = "note_tags"
+
+    note_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("notes.id"), primary_key=True, nullable=False
+    )
+    tag_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("tags.id"), primary_key=True, nullable=False
     )
 
 

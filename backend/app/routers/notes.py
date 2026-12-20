@@ -21,10 +21,31 @@ from sqlalchemy.orm import Session
 from app.auth import current_user
 from app.database import get_db
 from app.errors import FOLDER_NOT_FOUND, NOTE_CONTENT_REQUIRED, NOTE_NOT_FOUND, SESSION_REQUIRED
-from app.models import Folder, Note, User
-from app.schemas import NoteCreateRequest, NoteResponse, NoteUpdateRequest
+from app.models import Folder, Note, NoteTag, Tag, User
+from app.schemas import NoteCreateRequest, NoteResponse, NoteUpdateRequest, TagResponse
 
 router = APIRouter(prefix="/notes", tags=["Notes"])
+
+
+def note_response(session: Session, note: Note) -> NoteResponse:
+    """AC-024 / AC-026: a note's `tags` always reflects what `note_tags` currently
+    says it carries, so an add or a remove shows up here the next time the note is
+    read, with nothing cached in between.
+    """
+    tags = session.scalars(
+        select(Tag)
+        .join(NoteTag, NoteTag.tag_id == Tag.id)
+        .where(NoteTag.note_id == note.id)
+        .order_by(Tag.name.asc())
+    ).all()
+    return NoteResponse(
+        id=note.id,
+        content=note.content,
+        created_at=note.created_at,
+        updated_at=note.updated_at,
+        folder_id=note.folder_id,
+        tags=[TagResponse(id=t.id, name=t.name) for t in tags],
+    )
 
 
 @router.post(
@@ -60,13 +81,7 @@ def save_note(session: Session, *, user: User, content: str) -> NoteResponse:
     session.add(note)
     session.commit()
     session.refresh(note)
-    return NoteResponse(
-        id=note.id,
-        content=note.content,
-        created_at=note.created_at,
-        updated_at=note.updated_at,
-        folder_id=note.folder_id,
-    )
+    return note_response(session, note)
 
 
 @router.get(
@@ -102,8 +117,9 @@ def list_user_notes(
     a folder the signed-in user owns, refused with FOLDER_NOT_FOUND otherwise (never
     revealing whether some other account owns a folder with that id).
 
-    `tag` is accepted for forward compatibility with the API spec; the data model has
-    no tag on a note yet, so it narrows nothing until a later story adds one.
+    AC-025: `tag` narrows the list to notes carrying a tag of that name, scoped to
+    the signed-in user's own tags -- another user's note carrying a tag with the
+    same name is never included.
     """
     query = select(Note).where(Note.user_id == str(user.id))
     if folder is not None:
@@ -116,17 +132,14 @@ def list_user_notes(
                 detail={"code": FOLDER_NOT_FOUND.code, "message": FOLDER_NOT_FOUND.message},
             )
         query = query.where(Note.folder_id == folder)
-    notes = session.scalars(query.order_by(Note.updated_at.desc())).all()
-    return [
-        NoteResponse(
-            id=n.id,
-            content=n.content,
-            created_at=n.created_at,
-            updated_at=n.updated_at,
-            folder_id=n.folder_id,
+    if tag is not None:
+        query = (
+            query.join(NoteTag, NoteTag.note_id == Note.id)
+            .join(Tag, Tag.id == NoteTag.tag_id)
+            .where(Tag.user_id == str(user.id), Tag.name == tag)
         )
-        for n in notes
-    ]
+    notes = session.scalars(query.order_by(Note.updated_at.desc())).all()
+    return [note_response(session, n) for n in notes]
 
 
 @router.get(
@@ -152,16 +165,7 @@ def search_user_notes(session: Session, *, user: User, query: str) -> list[NoteR
         .where(Note.user_id == str(user.id), Note.content.ilike(f"%{query}%"))
         .order_by(Note.updated_at.desc())
     ).all()
-    return [
-        NoteResponse(
-            id=n.id,
-            content=n.content,
-            created_at=n.created_at,
-            updated_at=n.updated_at,
-            folder_id=n.folder_id,
-        )
-        for n in notes
-    ]
+    return [note_response(session, n) for n in notes]
 
 
 @router.get(
@@ -196,13 +200,7 @@ def fetch_note(session: Session, *, user: User, note_id: str) -> NoteResponse:
             NOTE_NOT_FOUND.status_code,
             detail={"code": NOTE_NOT_FOUND.code, "message": NOTE_NOT_FOUND.message},
         )
-    return NoteResponse(
-        id=note.id,
-        content=note.content,
-        created_at=note.created_at,
-        updated_at=note.updated_at,
-        folder_id=note.folder_id,
-    )
+    return note_response(session, note)
 
 
 _UNSET = object()
@@ -276,13 +274,7 @@ def edit_note(
         note.folder_id = folder_id
     session.commit()
     session.refresh(note)
-    return NoteResponse(
-        id=note.id,
-        content=note.content,
-        created_at=note.created_at,
-        updated_at=note.updated_at,
-        folder_id=note.folder_id,
-    )
+    return note_response(session, note)
 
 
 @router.delete(

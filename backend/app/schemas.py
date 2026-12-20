@@ -83,6 +83,28 @@ class NoteCreateRequest(ApiModel):
     content: str
 
 
+class TagResponse(ApiModel):
+    """The shape a tag takes in GET /tags, and in a note's `tags` list.
+
+    AC-024 / AC-026: this is what shows a tag has been added to, or removed from, a
+    note -- the note's own response carries a list of these, and GET /tags lists
+    every distinct one the signed-in user has ever added to one of their notes.
+    """
+
+    id: str
+    name: str
+
+
+class TagCreateRequest(ApiModel):
+    """Body of POST /notes/{id}/tags.
+
+    AC-024: `name` names the tag to add; it is created if the signed-in user has
+    never used it before, and reused (by name) if they have.
+    """
+
+    name: str
+
+
 class NoteResponse(ApiModel):
     """201 body of POST /notes, and the shape a note takes in the notes list (AC-011).
 
@@ -94,6 +116,9 @@ class NoteResponse(ApiModel):
     AC-021 / AC-023: `folder_id` names the folder the note currently belongs to, or is
     absent/null when the note is unfiled -- set on creation, changed by PUT /notes/{id},
     and cleared when that folder is deleted.
+    AC-024 / AC-026: `tags` lists every tag currently on the note, so a tag just added
+    (POST /notes/{id}/tags) or removed (DELETE /notes/{id}/tags/{tag_id}) shows up, or
+    stops showing up, here and in GET /notes/{id}.
     """
 
     id: str
@@ -101,6 +126,7 @@ class NoteResponse(ApiModel):
     created_at: datetime
     updated_at: datetime | None = None
     folder_id: str | None = None
+    tags: list[TagResponse] = []
 
 
 class NoteUpdateRequest(ApiModel):

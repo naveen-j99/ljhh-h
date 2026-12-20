@@ -90,3 +90,11 @@ FOLDER_NOT_FOUND = ErrorCode(
     status_code=status.HTTP_404_NOT_FOUND,
     message="This folder could not be found.",
 )
+
+# AC-026: removing a tag that is not currently on the note (an unknown tag id, or one
+# the note never carried) is refused rather than silently ignored.
+TAG_NOT_FOUND = ErrorCode(
+    code="TAG_NOT_FOUND",
+    status_code=status.HTTP_404_NOT_FOUND,
+    message="This tag could not be found on this note.",
+)

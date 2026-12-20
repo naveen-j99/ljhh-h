@@ -658,6 +658,167 @@
         }
       }
     },
+    "/tags": {
+      "get": {
+        "tags": [
+          "Tags"
+        ],
+        "summary": "List Tags",
+        "description": "AC-025: the signed-in user's distinct tags, so the caller can offer them as\nfilters.",
+        "operationId": "list_tags_tags_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TagResponse"
+                  },
+                  "type": "array",
+                  "title": "Response List Tags Tags Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in first."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/notes/{id}/tags": {
+      "post": {
+        "tags": [
+          "Tags"
+        ],
+        "summary": "Add Tag",
+        "description": "AC-024: add a tag to a note the signed-in user owns, creating the tag if it is\nnew; a note that does not exist, or belongs to someone else, is refused with\nNOTE_NOT_FOUND.",
+        "operationId": "add_tag_notes__id__tags_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TagCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in first."
+          },
+          "404": {
+            "description": "This note could not be found."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/notes/{id}/tags/{tag_id}": {
+      "delete": {
+        "tags": [
+          "Tags"
+        ],
+        "summary": "Remove Tag",
+        "description": "AC-026: remove a tag from a note the signed-in user owns, so it no longer\nshows on the note or appears when filtering by it.",
+        "operationId": "remove_tag_notes__id__tags__tag_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Id"
+            }
+          },
+          {
+            "name": "tag_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tag Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in first."
+          },
+          "404": {
+            "description": "This tag could not be found on this note."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "summary": "Health",
@@ -879,6 +1040,14 @@
               }
             ],
             "title": "Folderid"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/TagResponse"
+            },
+            "type": "array",
+            "title": "Tags",
+            "default": []
           }
         },
         "type": "object",
@@ -888,7 +1057,7 @@
           "createdAt"
         ],
         "title": "NoteResponse",
-        "description": "201 body of POST /notes, and the shape a note takes in the notes list (AC-011).\n\nAC-018: `updated_at` is what the notes list (GET /notes) orders by, most recently\nupdated first; `content` is what lets the caller identify a note in that list\n(there is no separate title field, so the content itself is the identifying text).\nIt is optional here because a note freshly created has not yet been edited; the\nlogic that fills it in is implemented alongside the notes list endpoint.\nAC-021 / AC-023: `folder_id` names the folder the note currently belongs to, or is\nabsent/null when the note is unfiled -- set on creation, changed by PUT /notes/{id},\nand cleared when that folder is deleted."
+        "description": "201 body of POST /notes, and the shape a note takes in the notes list (AC-011).\n\nAC-018: `updated_at` is what the notes list (GET /notes) orders by, most recently\nupdated first; `content` is what lets the caller identify a note in that list\n(there is no separate title field, so the content itself is the identifying text).\nIt is optional here because a note freshly created has not yet been edited; the\nlogic that fills it in is implemented alongside the notes list endpoint.\nAC-021 / AC-023: `folder_id` names the folder the note currently belongs to, or is\nabsent/null when the note is unfiled -- set on creation, changed by PUT /notes/{id},\nand cleared when that folder is deleted.\nAC-024 / AC-026: `tags` lists every tag currently on the note, so a tag just added\n(POST /notes/{id}/tags) or removed (DELETE /notes/{id}/tags/{tag_id}) shows up, or\nstops showing up, here and in GET /notes/{id}."
       },
       "NoteUpdateRequest": {
         "properties": {
@@ -949,6 +1118,39 @@
         "type": "object",
         "title": "RegisterResponse",
         "description": "201 body of POST /auth/register.\n\nGeneric on purpose (NFR-004): it never says whether the email already had an\naccount, only that a confirmation email is on its way when registration succeeds."
+      },
+      "TagCreateRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "TagCreateRequest",
+        "description": "Body of POST /notes/{id}/tags.\n\nAC-024: `name` names the tag to add; it is created if the signed-in user has\nnever used it before, and reused (by name) if they have."
+      },
+      "TagResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "TagResponse",
+        "description": "The shape a tag takes in GET /tags, and in a note's `tags` list.\n\nAC-024 / AC-026: this is what shows a tag has been added to, or removed from, a\nnote -- the note's own response carries a list of these, and GET /tags lists\nevery distinct one the signed-in user has ever added to one of their notes."
       },
       "ValidationError": {
         "properties": {

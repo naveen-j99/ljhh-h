@@ -384,6 +384,110 @@ describe("Note screen", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("[AC-024] adds a tag to the note through the API, creating it if new, and shows it on the note", async () => {
+    postMock.mockResolvedValueOnce({
+      data: {
+        id: "n_4821",
+        content: "Agreed with Marcus Pelham on 27 Nov. Rates hold until 30 Jun 2027.",
+        createdAt: "2026-11-06T09:41:00Z",
+        tags: [
+          { id: "t_billing", name: "billing" },
+          { id: "t_pelham-reed", name: "pelham-reed" },
+          { id: "t_q4", name: "q4" },
+          { id: "t_handover", name: "handover" },
+        ],
+      },
+      error: undefined,
+      response: { status: 201, ok: true },
+    });
+    const user = userEvent.setup();
+    render(<Screen />);
+
+    const [tagInput] = await screen.findAllByLabelText("Add a tag");
+    await user.type(tagInput, "handover");
+    const [addButton] = screen.getAllByRole("button", { name: "Add" });
+    await user.click(addButton);
+
+    await waitFor(() =>
+      expect(postMock).toHaveBeenCalledWith("/notes/{id}/tags", {
+        params: { path: { id: "n_4821" } },
+        body: { name: "handover" },
+      }),
+    );
+    expect(screen.getAllByText("Tag “handover” added to this note.").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("handover").length).toBeGreaterThan(0);
+  });
+
+  it("[AC-024] shows an error and adds nothing when the tag cannot be saved", async () => {
+    postMock.mockRejectedValueOnce(new Error("network error"));
+    const user = userEvent.setup();
+    render(<Screen />);
+
+    const [tagInput] = await screen.findAllByLabelText("Add a tag");
+    await user.type(tagInput, "handover");
+    const [addButton] = screen.getAllByRole("button", { name: "Add" });
+    await user.click(addButton);
+
+    expect(
+      (
+        await screen.findAllByText(
+          "We could not add this tag. Check your connection and try again.",
+        )
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByText("handover")).not.toBeInTheDocument();
+  });
+
+  it("[AC-026] removes a tag from the note through the API and it no longer shows", async () => {
+    deleteMock.mockResolvedValueOnce({
+      data: {
+        id: "n_4821",
+        content: "Agreed with Marcus Pelham on 27 Nov. Rates hold until 30 Jun 2027.",
+        createdAt: "2026-11-06T09:41:00Z",
+        tags: [
+          { id: "t_pelham-reed", name: "pelham-reed" },
+          { id: "t_q4", name: "q4" },
+        ],
+      },
+      error: undefined,
+      response: { status: 200, ok: true },
+    });
+    const user = userEvent.setup();
+    render(<Screen />);
+    const [removeButton] = screen.getAllByRole("button", { name: "Remove tag billing" });
+
+    await user.click(removeButton);
+
+    await waitFor(() =>
+      expect(deleteMock).toHaveBeenCalledWith("/notes/{id}/tags/{tag_id}", {
+        params: { path: { id: "n_4821", tag_id: "t_billing" } },
+      }),
+    );
+    expect(
+      screen.getAllByText("Tag “billing” removed. This note will not show when you filter by it.")
+        .length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryAllByRole("button", { name: "Remove tag billing" })).toHaveLength(0);
+  });
+
+  it("[AC-026] keeps the tag and shows an error when the removal request fails", async () => {
+    deleteMock.mockRejectedValueOnce(new Error("network error"));
+    const user = userEvent.setup();
+    render(<Screen />);
+    const [removeButton] = screen.getAllByRole("button", { name: "Remove tag billing" });
+
+    await user.click(removeButton);
+
+    expect(
+      (
+        await screen.findAllByText(
+          "We could not remove this tag. Check your connection and try again.",
+        )
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getAllByRole("button", { name: "Remove tag billing" }).length).toBeGreaterThan(0);
+  });
+
   it("[AC-021] fetches the signed-in user's folders as soon as this screen mounts", async () => {
     getMock.mockImplementation((path: string) => {
       if (path === "/folders") {

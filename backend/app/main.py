@@ -21,6 +21,7 @@ from app.routers import auth as auth_registration
 from app.routers import folders as folders_router
 from app.routers import notes as notes_router
 from app.routers import sessions as auth_sessions
+from app.routers import tags as tags_router
 from app.seed import seed_from_env
 
 _ALEMBIC_INI = Path(__file__).resolve().parent.parent / "alembic.ini"
@@ -90,6 +91,7 @@ app.include_router(auth_registration.router)
 app.include_router(auth_sessions.router)
 app.include_router(notes_router.router)
 app.include_router(folders_router.router)
+app.include_router(tags_router.router)
 
 
 @app.get("/health")

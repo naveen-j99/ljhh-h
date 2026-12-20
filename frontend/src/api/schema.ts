@@ -237,6 +237,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Tags
+         * @description AC-025: the signed-in user's distinct tags, so the caller can offer them as
+         *     filters.
+         */
+        get: operations["list_tags_tags_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notes/{id}/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Tag
+         * @description AC-024: add a tag to a note the signed-in user owns, creating the tag if it is
+         *     new; a note that does not exist, or belongs to someone else, is refused with
+         *     NOTE_NOT_FOUND.
+         */
+        post: operations["add_tag_notes__id__tags_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notes/{id}/tags/{tag_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Tag
+         * @description AC-026: remove a tag from a note the signed-in user owns, so it no longer
+         *     shows on the note or appears when filtering by it.
+         */
+        delete: operations["remove_tag_notes__id__tags__tag_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -369,6 +433,9 @@ export interface components {
          *     AC-021 / AC-023: `folder_id` names the folder the note currently belongs to, or is
          *     absent/null when the note is unfiled -- set on creation, changed by PUT /notes/{id},
          *     and cleared when that folder is deleted.
+         *     AC-024 / AC-026: `tags` lists every tag currently on the note, so a tag just added
+         *     (POST /notes/{id}/tags) or removed (DELETE /notes/{id}/tags/{tag_id}) shows up, or
+         *     stops showing up, here and in GET /notes/{id}.
          */
         NoteResponse: {
             /** Id */
@@ -384,6 +451,11 @@ export interface components {
             updatedAt?: string | null;
             /** Folderid */
             folderId?: string | null;
+            /**
+             * Tags
+             * @default []
+             */
+            tags: components["schemas"]["TagResponse"][];
         };
         /**
          * NoteUpdateRequest
@@ -426,6 +498,31 @@ export interface components {
              * @default Check your email to confirm your account.
              */
             message: string;
+        };
+        /**
+         * TagCreateRequest
+         * @description Body of POST /notes/{id}/tags.
+         *
+         *     AC-024: `name` names the tag to add; it is created if the signed-in user has
+         *     never used it before, and reused (by name) if they have.
+         */
+        TagCreateRequest: {
+            /** Name */
+            name: string;
+        };
+        /**
+         * TagResponse
+         * @description The shape a tag takes in GET /tags, and in a note's `tags` list.
+         *
+         *     AC-024 / AC-026: this is what shows a tag has been added to, or removed from, a
+         *     note -- the note's own response carries a list of these, and GET /tags lists
+         *     every distinct one the signed-in user has ever added to one of their notes.
+         */
+        TagResponse: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /** ValidationError */
         ValidationError: {
@@ -969,6 +1066,128 @@ export interface operations {
                 content?: never;
             };
             /** @description This folder could not be found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_tags_tags_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagResponse"][];
+                };
+            };
+            /** @description Sign in first. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    add_tag_notes__id__tags_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TagCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteResponse"];
+                };
+            };
+            /** @description Sign in first. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description This note could not be found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_tag_notes__id__tags__tag_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                tag_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteResponse"];
+                };
+            };
+            /** @description Sign in first. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description This tag could not be found on this note. */
             404: {
                 headers: {
                     [name: string]: unknown;

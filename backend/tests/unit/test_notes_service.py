@@ -183,6 +183,14 @@ def test_ac014_rejects_empty_content(db_session: Session) -> None:
     assert stored.content == "Draft text"
 
 
+def test_ac024_a_freshly_saved_note_carries_no_tags(db_session: Session) -> None:
+    user = _user(db_session)
+
+    response = save_note(db_session, user=user, content="Shopping list")
+
+    assert response.tags == []
+
+
 def test_ac015_content_is_unchanged_when_no_update_is_made(db_session: Session) -> None:
     user = _user(db_session)
     note = save_note(db_session, user=user, content="Draft text")

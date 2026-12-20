@@ -25,18 +25,6 @@ const {
   CheckCircle,
 } = Icons;
 
-const TAG_LIBRARY = [
-  "billing",
-  "pelham-reed",
-  "q4",
-  "calls",
-  "vantage",
-  "handover",
-  "follow-up",
-  "pricing",
-  "mercer",
-];
-
 const RATE_CARD = `Agreed with Marcus Pelham on 27 Nov. Rates hold until 30 Jun 2027.
 
 Day rates, ex VAT
@@ -67,7 +55,11 @@ const INITIAL_NOTES = [
     content: RATE_CARD,
     created_at: "2026-11-06T09:41:00",
     updated_at: "2026-11-29T14:12:00",
-    tags: ["billing", "pelham-reed", "q4"],
+    tags: [
+      { id: "t_billing", name: "billing" },
+      { id: "t_pelham-reed", name: "pelham-reed" },
+      { id: "t_q4", name: "q4" },
+    ],
   },
   {
     id: "n_4777",
@@ -78,7 +70,10 @@ const INITIAL_NOTES = [
       "Linnea Harkness, Head of Ops at Vantage Freight. Call 24 Nov, 45 minutes.\n\nWhat they want: depot handover cut from 40 minutes to 25 before the February peak.\nConstraint: no new hires until Q2, so it has to come out of scheduling.\n\nNext: two-page scope by 2 Dec. Linnea signs it off, Rahul holds the budget.",
     created_at: "2026-11-24T11:05:00",
     updated_at: "2026-11-27T16:48:00",
-    tags: ["calls", "vantage"],
+    tags: [
+      { id: "t_calls", name: "calls" },
+      { id: "t_vantage", name: "vantage" },
+    ],
   },
   {
     id: "n_4810",
@@ -89,7 +84,10 @@ const INITIAL_NOTES = [
       "Dana Okonjo takes the Mercer brief from 1 Dec.\n\nHanded over: the audit spreadsheet, the November call notes, the contact at Mercer (Priya Venn).\nStill mine: the rate schedule and anything invoiced before 30 Nov.\n\nDana asked for the old deck. It is on the shared drive, not in here.",
     created_at: "2026-11-28T08:20:00",
     updated_at: "2026-11-28T08:20:00",
-    tags: ["handover", "follow-up"],
+    tags: [
+      { id: "t_handover", name: "handover" },
+      { id: "t_follow-up", name: "follow-up" },
+    ],
   },
   {
     id: "n_4830",
@@ -110,7 +108,7 @@ const INITIAL_NOTES = [
       "Chase list, week of 23 Nov.\n\nPelham & Reed    INV-2291    4,620    sent 12 Nov, due 10 Dec\nVantage Freight  INV-2287    1,980    overdue 9 days, Rahul chasing internally\nMercer           INV-2283    3,150    paid 25 Nov",
     created_at: "2026-11-23T07:55:00",
     updated_at: "2026-11-30T07:10:00",
-    tags: ["billing"],
+    tags: [{ id: "t_billing", name: "billing" }],
   },
   {
     id: "n_4512",
@@ -187,6 +185,10 @@ export default function Screen() {
   const [deleted, setDeleted] = React.useState(null);
   const [tagInput, setTagInput] = React.useState("");
   const [tagError, setTagError] = React.useState(null);
+  const [tagBusy, setTagBusy] = React.useState(false);
+  // AC-025: the signed-in user's distinct tags, fetched from the server so the
+  // quick-add suggestions and the datalist offer tags already used elsewhere.
+  const [allTags, setAllTags] = React.useState([]);
 
   const timers = React.useRef([]);
   const seq = React.useRef(4831);
@@ -258,6 +260,18 @@ export default function Screen() {
       .GET("/folders")
       .then(({ data, response }) => {
         if (response.status === 200 && data) setFolders(data);
+      })
+      .catch(() => {});
+  }, []);
+
+  // AC-025: the signed-in user's distinct tags, fetched once this screen mounts, so
+  // the quick-add suggestions and the datalist offer tags already used elsewhere,
+  // not made-up ones. A failed fetch simply leaves the list empty.
+  React.useEffect(() => {
+    api
+      .GET("/tags")
+      .then(({ data, response }) => {
+        if (response.status === 200 && data) setAllTags(data);
       })
       .catch(() => {});
   }, []);
@@ -521,6 +535,37 @@ export default function Screen() {
       });
   }
 
+  // AC-024: add a tag to the open note, creating it if the signed-in user has never
+  // used it before; the tags shown on the note, and offered as filters elsewhere,
+  // come only from what the server confirms was saved.
+  function saveTag(name) {
+    setTagError(null);
+    setTagBusy(true);
+    api
+      .POST("/notes/{id}/tags", { params: { path: { id: activeId } }, body: { name } })
+      .then(({ data, response }) => {
+        setTagBusy(false);
+        if (response.status === 201 && data) {
+          setTagInput("");
+          setNotes((prev) => prev.map((n) => (n.id === activeId ? { ...n, tags: data.tags } : n)));
+          setAllTags((prev) => {
+            const merged = prev.slice();
+            data.tags.forEach((t) => {
+              if (!merged.some((x) => x.id === t.id)) merged.push(t);
+            });
+            return merged;
+          });
+          setFlash({ kind: "ok", text: "Tag “" + name + "” added to this note." });
+          return;
+        }
+        setTagError("We could not add this tag. Check your connection and try again.");
+      })
+      .catch(() => {
+        setTagBusy(false);
+        setTagError("We could not add this tag. Check your connection and try again.");
+      });
+  }
+
   function addTag(e) {
     e.preventDefault();
     const raw = tagInput.trim().toLowerCase().replace(/\s+/g, "-");
@@ -528,32 +573,45 @@ export default function Screen() {
       setTagError("Type a tag name first, for example billing.");
       return;
     }
-    if (note.tags.indexOf(raw) !== -1) {
+    if (note.tags.some((t) => t.name === raw)) {
       setTagError("This note already carries “" + raw + "”.");
       return;
     }
-    setTagError(null);
-    setTagInput("");
-    setNotes((prev) =>
-      prev.map((n) => (n.id === activeId ? { ...n, tags: n.tags.concat(raw) } : n)),
-    );
-    setFlash({ kind: "ok", text: "Tag “" + raw + "” added to this note." });
+    saveTag(raw);
   }
 
-  function quickTag(t) {
-    setNotes((prev) => prev.map((n) => (n.id === activeId ? { ...n, tags: n.tags.concat(t) } : n)));
-    setTagError(null);
-    setFlash({ kind: "ok", text: "Tag “" + t + "” added to this note." });
+  function quickTag(name) {
+    saveTag(name);
   }
 
-  function removeTag(t) {
-    setNotes((prev) =>
-      prev.map((n) => (n.id === activeId ? { ...n, tags: n.tags.filter((x) => x !== t) } : n)),
-    );
-    setFlash({
-      kind: "info",
-      text: "Tag “" + t + "” removed. This note will not show when you filter by it.",
-    });
+  // AC-026: remove a tag from the open note; once the server confirms it, the note
+  // no longer carries it here, and it drops out of filtering by it on My notes.
+  function removeTag(tag) {
+    setTagBusy(true);
+    api
+      .DELETE("/notes/{id}/tags/{tag_id}", { params: { path: { id: activeId, tag_id: tag.id } } })
+      .then(({ data, response }) => {
+        setTagBusy(false);
+        if (response.status === 200 && data) {
+          setNotes((prev) => prev.map((n) => (n.id === activeId ? { ...n, tags: data.tags } : n)));
+          setFlash({
+            kind: "info",
+            text: "Tag “" + tag.name + "” removed. This note will not show when you filter by it.",
+          });
+          return;
+        }
+        setFlash({
+          kind: "error",
+          text: "We could not remove this tag. Check your connection and try again.",
+        });
+      })
+      .catch(() => {
+        setTagBusy(false);
+        setFlash({
+          kind: "error",
+          text: "We could not remove this tag. Check your connection and try again.",
+        });
+      });
   }
 
   // ---------- shared styles ----------
@@ -891,7 +949,7 @@ export default function Screen() {
   }
 
   const siblings = notes.filter((n) => n.folder_id === note.folder_id && n.id !== note.id);
-  const suggestions = TAG_LIBRARY.filter((t) => note.tags.indexOf(t) === -1).slice(0, 4);
+  const suggestions = allTags.filter((t) => !note.tags.some((nt) => nt.id === t.id)).slice(0, 4);
   const words = countWords(note.content);
   const chars = note.content.length;
 
@@ -1385,16 +1443,17 @@ export default function Screen() {
           {note.tags.length ? (
             <ul className="flex flex-wrap gap-2">
               {note.tags.map((t) => (
-                <li key={t} className="ob-rise">
+                <li key={t.id} className="ob-rise">
                   <span
                     className="inline-flex items-center gap-1.5 pl-2 pr-1 py-[3px] text-[12px] font-bold"
                     style={{ border: "2px solid " + INK, borderRadius: R }}
                   >
-                    {t}
+                    {t.name}
                     <button
                       type="button"
-                      aria-label={"Remove tag " + t}
+                      aria-label={"Remove tag " + t.name}
                       onClick={() => removeTag(t)}
+                      disabled={tagBusy}
                       className="ob-focus h-5 w-5 inline-flex items-center justify-center"
                       style={{ borderRadius: R }}
                     >
@@ -1427,14 +1486,20 @@ export default function Screen() {
                 }}
                 aria-invalid={tagError ? "true" : "false"}
                 aria-describedby={tagError ? "tag-err" : undefined}
+                disabled={tagBusy}
               />
               <datalist id="ob-tag-library">
-                {TAG_LIBRARY.map((t) => (
-                  <option key={t} value={t} />
+                {allTags.map((t) => (
+                  <option key={t.id} value={t.name} />
                 ))}
               </datalist>
-              <button type="submit" className={btnCls + " shrink-0"} style={btnPrimary}>
-                Add
+              <button
+                type="submit"
+                className={btnCls + " shrink-0"}
+                style={btnPrimary}
+                disabled={tagBusy}
+              >
+                {tagBusy ? "Adding…" : "Add"}
               </button>
             </div>
             {tagError ? (
@@ -1461,14 +1526,15 @@ export default function Screen() {
               <div className="mt-2 flex flex-wrap gap-2">
                 {suggestions.map((t) => (
                   <button
-                    key={t}
+                    key={t.id}
                     type="button"
-                    onClick={() => quickTag(t)}
+                    onClick={() => quickTag(t.name)}
+                    disabled={tagBusy}
                     className="ob-focus inline-flex items-center gap-1 px-2 py-[4px] text-[12px] transition-colors duration-150"
                     style={{ border: "1px solid " + HAIR, borderRadius: R, color: INK }}
                   >
                     <Plus className="h-3 w-3" aria-hidden="true" />
-                    {t}
+                    {t.name}
                   </button>
                 ))}
               </div>
