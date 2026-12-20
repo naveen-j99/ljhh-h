@@ -32,17 +32,6 @@ const { Plus, Search, Check, X, ChevronRight, AlertCircle, CheckCircle } = Icons
 const NOW = new Date("2026-11-30T15:46:00");
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-const SEED_FOLDERS = [
-  { id: "f-inbox", name: "Inbox", created_at: "2026-01-04T09:00:00" },
-  { id: "f-clients", name: "Clients", created_at: "2026-01-04T09:02:00" },
-  { id: "f-board", name: "Board & governance", created_at: "2026-03-11T11:40:00" },
-  { id: "f-research", name: "Product research", created_at: "2026-05-02T08:20:00" },
-  { id: "f-hiring", name: "Hiring", created_at: "2026-09-18T14:05:00" },
-  { id: "f-archive", name: "Archive 2025", created_at: "2026-01-04T09:03:00" },
-];
-
-const SEED_TAGS = ["urgent", "follow-up", "pricing", "q4-review", "personal", "draft"];
-
 const SEED_NOTES = [
   {
     id: "n-0241",
@@ -215,9 +204,18 @@ export default function Screen() {
   const hair = tint(P, 0.15);
   const rule2 = `2px solid ${P}`;
 
-  const [notes, setNotes] = React.useState(SEED_NOTES);
-  const [folders, setFolders] = React.useState(SEED_FOLDERS);
-  const [tags, setTags] = React.useState(SEED_TAGS);
+  // AC-009: the list is never seeded locally -- it only ever holds what GET /notes
+  // returns for the signed-in user, so another account's notes can never appear here.
+  const [notes, setNotes] = React.useState([]);
+  const [notesLoading, setNotesLoading] = React.useState(true);
+  const [notesError, setNotesError] = React.useState(null);
+  // AC-021 / AC-022: the signed-in user's own folders, fetched from the server --
+  // never seeded locally, so a folder created elsewhere shows up here too.
+  const [folders, setFolders] = React.useState([]);
+  // AC-025: the signed-in user's distinct tags, fetched from the server -- never
+  // seeded locally, so a tag added elsewhere (or on the Note screen) shows up here
+  // as a filter too.
+  const [tags, setTags] = React.useState([]);
 
   const [query, setQuery] = React.useState("");
   const [searching, setSearching] = React.useState(false);
@@ -228,13 +226,14 @@ export default function Screen() {
   const [composerOpen, setComposerOpen] = React.useState(false);
   const [draftTitle, setDraftTitle] = React.useState("");
   const [draftContent, setDraftContent] = React.useState("");
-  const [draftFolder, setDraftFolder] = React.useState("f-inbox");
+  const [draftFolder, setDraftFolder] = React.useState("none");
   const [draftTags, setDraftTags] = React.useState([]);
   const [draftError, setDraftError] = React.useState("");
 
   const [folderFormOpen, setFolderFormOpen] = React.useState(false);
   const [folderName, setFolderName] = React.useState("");
   const [folderError, setFolderError] = React.useState("");
+  const [folderSaving, setFolderSaving] = React.useState(false);
 
   const [toast, setToast] = React.useState(null);
   const [deniedNotice, setDeniedNotice] = React.useState(true);
@@ -247,6 +246,95 @@ export default function Screen() {
   const folderInputRef = React.useRef(null);
   const confirmRef = React.useRef(null);
   const searchRef = React.useRef(null);
+
+  // AC-018: turn one of the signed-in user's own notes (id, content, createdAt and,
+  // once it has been edited, updatedAt) into the shape this screen renders and sorts
+  // by. When a note has never been updated, updatedAt is absent, so createdAt stands
+  // in for it -- it is still the most recent (only) change to that note. The first
+  // line of the content is shown as the title since GET /notes carries no separate
+  // title field -- enough to identify the note at a glance. AC-021: `folder_id` is
+  // the folder the server has this note filed under, or null when it is unfiled --
+  // never invented locally. AC-024 / AC-026: `tags` is the list of names the server
+  // currently has on this note, so a tag added or removed on the Note screen is
+  // reflected here the next time this list is fetched.
+  const mapServerNote = React.useCallback((n, i) => {
+    const text = (n.content || "").trim();
+    const first = text.split("\n")[0] || "";
+    const title = first.length > 52 ? `${first.slice(0, 52)}…` : first || "Untitled note";
+    return {
+      id: n.id,
+      ref: `NT-${String(i + 1).padStart(4, "0")}`,
+      folder_id: n.folderId ?? null,
+      title,
+      content: n.content,
+      tags: (n.tags || []).map((t) => t.name),
+      updated_at: n.updatedAt || n.createdAt,
+      created_at: n.createdAt,
+    };
+  }, []);
+
+  const loadNotes = React.useCallback(() => {
+    setNotesLoading(true);
+    setNotesError(null);
+    api
+      .GET("/notes")
+      .then(({ data, response }) => {
+        setNotesLoading(false);
+        if (response.status === 200 && data) {
+          setNotes(data.map(mapServerNote));
+          return;
+        }
+        setNotesError("We could not load your notes. Check your connection and try again.");
+      })
+      .catch(() => {
+        setNotesLoading(false);
+        setNotesError("We could not load your notes. Check your connection and try again.");
+      });
+  }, [mapServerNote]);
+
+  // AC-022: the signed-in user's own folders, fetched from the server -- a folder
+  // list that never shows another account's folders, and that this screen's filter
+  // and the note composer both read from.
+  const loadFolders = React.useCallback(() => {
+    api
+      .GET("/folders")
+      .then(({ data, response }) => {
+        if (response.status === 200 && data) setFolders(data);
+      })
+      .catch(() => {
+        // Folders are not this screen's primary content; leave the list as it was
+        // rather than block the notes list on a failed folders fetch.
+      });
+  }, []);
+
+  // AC-009: fetch the signed-in user's own notes as soon as this screen mounts.
+  React.useEffect(() => {
+    loadNotes();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // AC-022: fetch the signed-in user's own folders as soon as this screen mounts.
+  React.useEffect(() => {
+    loadFolders();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // AC-025: the signed-in user's distinct tags, fetched from the server -- a failed
+  // fetch simply leaves the filter list as it was rather than block the notes list.
+  const loadTags = React.useCallback(() => {
+    api
+      .GET("/tags")
+      .then(({ data, response }) => {
+        if (response.status === 200 && data) setTags(data.map((t) => t.name));
+      })
+      .catch(() => {});
+  }, []);
+
+  // AC-025: fetch the signed-in user's own tags as soon as this screen mounts.
+  React.useEffect(() => {
+    loadTags();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Full-text search runs against the account's own notes; show the working state.
   React.useEffect(() => {
@@ -381,6 +469,9 @@ export default function Screen() {
     });
   };
 
+  // AC-021: create a folder through the server so it is available to file notes
+  // into from here or from the Note screen, and reflected the next time this
+  // screen (or any device signed in to this account) fetches GET /folders.
   const submitFolder = (e) => {
     e.preventDefault();
     const name = folderName.trim();
@@ -392,17 +483,30 @@ export default function Screen() {
       setFolderError(`You already have a folder called “${name}”. Pick another name.`);
       return;
     }
-    const id = `f-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
-    setFolders((cur) => cur.concat({ id, name, created_at: new Date().toISOString() }));
-    setFolderName("");
-    setFolderError("");
-    setFolderFormOpen(false);
-    setFolderFilter(id);
-    setDraftFolder(id);
-    setToast({
-      kind: "ok",
-      text: `Folder “${name}” created. Assign a note to it from the note editor.`,
-    });
+    setFolderSaving(true);
+    api
+      .POST("/folders", { body: { name } })
+      .then(({ data, response }) => {
+        setFolderSaving(false);
+        if (response.status === 201 && data) {
+          setFolders((cur) => cur.concat(data));
+          setFolderName("");
+          setFolderError("");
+          setFolderFormOpen(false);
+          setFolderFilter(data.id);
+          setDraftFolder(data.id);
+          setToast({
+            kind: "ok",
+            text: `Folder “${data.name}” created. Assign a note to it from the note editor.`,
+          });
+          return;
+        }
+        setFolderError("We could not create this folder. Check your connection and try again.");
+      })
+      .catch(() => {
+        setFolderSaving(false);
+        setFolderError("We could not create this folder. Check your connection and try again.");
+      });
   };
 
   const runSync = () => {
@@ -679,6 +783,7 @@ export default function Screen() {
                     className="ob-focus mt-1 h-11 w-full px-2 text-[14px]"
                     style={fieldStyle}
                   >
+                    <option value="none">No folder</option>
                     {folders.map((f) => (
                       <option key={f.id} value={f.id}>
                         {f.name}
@@ -795,10 +900,11 @@ export default function Screen() {
                 )}
                 <button
                   type="submit"
-                  className={`${btnBase} ob-solid mt-2 h-10 w-full px-3`}
+                  disabled={folderSaving}
+                  className={`${btnBase} ob-solid mt-2 h-10 w-full px-3 disabled:opacity-60`}
                   style={primaryBtn}
                 >
-                  Create folder
+                  {folderSaving ? "Creating…" : "Create folder"}
                 </button>
               </form>
             )}
@@ -947,7 +1053,46 @@ export default function Screen() {
             </p>
 
             <div className="mt-2 overflow-hidden" style={{ borderTop: rule2 }}>
-              {searching ? (
+              {notesLoading ? (
+                <div aria-live="polite">
+                  <p className={`${label} px-1 py-3`} style={{ color: N }}>
+                    Loading your notes…
+                  </p>
+                  <ul className="divide-y" style={{ borderColor: hair }} aria-hidden="true">
+                    {[0, 1, 2, 3].map((i) => (
+                      <li key={i} className="flex items-center gap-4 px-1 py-4">
+                        <span
+                          className="ob-pulse block h-3 w-10"
+                          style={{ backgroundColor: tint(P, 0.25) }}
+                        />
+                        <span
+                          className="ob-pulse block h-3 flex-1"
+                          style={{ backgroundColor: tint(P, 0.18) }}
+                        />
+                        <span
+                          className="ob-pulse hidden h-3 w-24 sm:block"
+                          style={{ backgroundColor: tint(P, 0.12) }}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : notesError ? (
+                <div className="px-1 py-10" role="alert">
+                  <p className="flex items-center gap-2 text-[14px] font-bold" style={{ color: A }}>
+                    <AlertCircle className="h-4 w-4" aria-hidden="true" />
+                    {notesError}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={loadNotes}
+                    className={`${btnBase} ob-solid mt-3 h-11 px-5`}
+                    style={primaryBtn}
+                  >
+                    Try again
+                  </button>
+                </div>
+              ) : searching ? (
                 <ul className="divide-y" style={{ borderColor: hair }}>
                   {[0, 1, 2, 3].map((i) => (
                     <li

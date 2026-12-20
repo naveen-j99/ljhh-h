@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -11,10 +11,12 @@ vi.mock("@/lib/navigate", () => ({
 const postMock = vi.fn();
 const deleteMock = vi.fn();
 const getMock = vi.fn();
+const putMock = vi.fn();
 vi.mock("@/api/client", () => ({
   api: {
     GET: (...args: unknown[]) => getMock(...args),
     POST: (...args: unknown[]) => postMock(...args),
+    PUT: (...args: unknown[]) => putMock(...args),
     DELETE: (...args: unknown[]) => deleteMock(...args),
   },
 }));
@@ -45,6 +47,7 @@ describe("Note screen", () => {
     postMock.mockReset();
     deleteMock.mockReset();
     getMock.mockReset();
+    putMock.mockReset();
     // The screen fetches the open note's content as soon as it mounts (AC-020).
     // Left unresolved by default so tests that do not care about that fetch are
     // never raced by it; tests covering AC-020 queue their own response ahead of
@@ -203,6 +206,86 @@ describe("Note screen", () => {
     expect(screen.getByRole("button", { name: "Keep the note" })).toBeInTheDocument();
   });
 
+  it("[AC-014] saves edited content through the API and shows it when the note is open again", async () => {
+    getMock.mockResolvedValueOnce({
+      data: {
+        id: "n_4821",
+        content: "The previously saved content, before any edits.",
+        createdAt: "2026-11-06T09:41:00Z",
+      },
+      error: undefined,
+      response: { status: 200, ok: true },
+    });
+    putMock.mockResolvedValueOnce({
+      data: {
+        id: "n_4821",
+        content: "Marcus confirmed the new rates by email this morning.",
+        createdAt: "2026-11-06T09:41:00Z",
+      },
+      error: undefined,
+      response: { status: 200, ok: true },
+    });
+    const user = userEvent.setup();
+    render(<Screen />);
+    expect(
+      await screen.findByText("The previously saved content, before any edits."),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Edit note" }));
+    // Starting an edit moves focus to the title field a tick later; waiting for that
+    // here keeps the typing below from being interrupted by it.
+    await waitFor(() => expect(screen.getByLabelText("Title")).toHaveFocus());
+    await user.clear(screen.getByLabelText("Text"));
+    await user.type(
+      screen.getByLabelText("Text"),
+      "Marcus confirmed the new rates by email this morning.",
+    );
+    await clickSave(user);
+
+    await waitFor(() =>
+      expect(putMock).toHaveBeenCalledWith("/notes/{id}", {
+        params: { path: { id: "n_4821" } },
+        body: { content: "Marcus confirmed the new rates by email this morning." },
+      }),
+    );
+    expect(
+      await screen.findByText("Marcus confirmed the new rates by email this morning."),
+    ).toBeInTheDocument();
+  });
+
+  it("[AC-015] discards unsaved edits and keeps the previously saved content when I leave without saving", async () => {
+    getMock.mockResolvedValueOnce({
+      data: {
+        id: "n_4821",
+        content: "The previously saved content, before any edits.",
+        createdAt: "2026-11-06T09:41:00Z",
+      },
+      error: undefined,
+      response: { status: 200, ok: true },
+    });
+    const user = userEvent.setup();
+    render(<Screen />);
+    expect(
+      await screen.findByText("The previously saved content, before any edits."),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Edit note" }));
+    await waitFor(() => expect(screen.getByLabelText("Title")).toHaveFocus());
+    await user.clear(screen.getByLabelText("Text"));
+    await user.type(screen.getByLabelText("Text"), "A change I will not save.");
+
+    const [cancelButton] = screen.getAllByRole("button", { name: "Cancel" });
+    await user.click(cancelButton);
+    expect(await screen.findByText("Discard your edits?")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Discard edits" }));
+
+    expect(screen.queryByText("Discard your edits?")).not.toBeInTheDocument();
+    expect(putMock).not.toHaveBeenCalled();
+    // The note's previously saved content is shown, the discarded change nowhere.
+    expect(screen.getByText("The previously saved content, before any edits.")).toBeInTheDocument();
+    expect(screen.queryByText("A change I will not save.")).not.toBeInTheDocument();
+  });
+
   it("[AC-020] fetches the open note's full content by id as soon as the reading view loads", async () => {
     getMock.mockResolvedValueOnce({
       data: {
@@ -278,6 +361,290 @@ describe("Note screen", () => {
     );
     expect(
       await screen.findByText("Dana now owns the Mercer brief, handover notes attached."),
+    ).toBeInTheDocument();
+  });
+
+  it("[AC-010] shows the refusal result instead of content when the note belongs to another account", async () => {
+    getMock.mockResolvedValueOnce({
+      data: undefined,
+      error: { message: "This note could not be found." },
+      response: { status: 404, ok: false },
+    });
+
+    render(<Screen />);
+
+    // The note's own content is never shown for a request the server refused.
+    expect(
+      await screen.findByText("We could not load this note. Check your connection and try again."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Agreed with Marcus Pelham on 27 Nov. Rates hold until 30 Jun 2027.", {
+        exact: false,
+      }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("[AC-024] adds a tag to the note through the API, creating it if new, and shows it on the note", async () => {
+    postMock.mockResolvedValueOnce({
+      data: {
+        id: "n_4821",
+        content: "Agreed with Marcus Pelham on 27 Nov. Rates hold until 30 Jun 2027.",
+        createdAt: "2026-11-06T09:41:00Z",
+        tags: [
+          { id: "t_billing", name: "billing" },
+          { id: "t_pelham-reed", name: "pelham-reed" },
+          { id: "t_q4", name: "q4" },
+          { id: "t_handover", name: "handover" },
+        ],
+      },
+      error: undefined,
+      response: { status: 201, ok: true },
+    });
+    const user = userEvent.setup();
+    render(<Screen />);
+
+    const [tagInput] = await screen.findAllByLabelText("Add a tag");
+    await user.type(tagInput, "handover");
+    const [addButton] = screen.getAllByRole("button", { name: "Add" });
+    await user.click(addButton);
+
+    await waitFor(() =>
+      expect(postMock).toHaveBeenCalledWith("/notes/{id}/tags", {
+        params: { path: { id: "n_4821" } },
+        body: { name: "handover" },
+      }),
+    );
+    expect(screen.getAllByText("Tag “handover” added to this note.").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("handover").length).toBeGreaterThan(0);
+  });
+
+  it("[AC-024] shows an error and adds nothing when the tag cannot be saved", async () => {
+    postMock.mockRejectedValueOnce(new Error("network error"));
+    const user = userEvent.setup();
+    render(<Screen />);
+
+    const [tagInput] = await screen.findAllByLabelText("Add a tag");
+    await user.type(tagInput, "handover");
+    const [addButton] = screen.getAllByRole("button", { name: "Add" });
+    await user.click(addButton);
+
+    expect(
+      (
+        await screen.findAllByText(
+          "We could not add this tag. Check your connection and try again.",
+        )
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByText("handover")).not.toBeInTheDocument();
+  });
+
+  it("[AC-026] removes a tag from the note through the API and it no longer shows", async () => {
+    deleteMock.mockResolvedValueOnce({
+      data: {
+        id: "n_4821",
+        content: "Agreed with Marcus Pelham on 27 Nov. Rates hold until 30 Jun 2027.",
+        createdAt: "2026-11-06T09:41:00Z",
+        tags: [
+          { id: "t_pelham-reed", name: "pelham-reed" },
+          { id: "t_q4", name: "q4" },
+        ],
+      },
+      error: undefined,
+      response: { status: 200, ok: true },
+    });
+    const user = userEvent.setup();
+    render(<Screen />);
+    const [removeButton] = screen.getAllByRole("button", { name: "Remove tag billing" });
+
+    await user.click(removeButton);
+
+    await waitFor(() =>
+      expect(deleteMock).toHaveBeenCalledWith("/notes/{id}/tags/{tag_id}", {
+        params: { path: { id: "n_4821", tag_id: "t_billing" } },
+      }),
+    );
+    expect(
+      screen.getAllByText("Tag “billing” removed. This note will not show when you filter by it.")
+        .length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryAllByRole("button", { name: "Remove tag billing" })).toHaveLength(0);
+  });
+
+  it("[AC-026] keeps the tag and shows an error when the removal request fails", async () => {
+    deleteMock.mockRejectedValueOnce(new Error("network error"));
+    const user = userEvent.setup();
+    render(<Screen />);
+    const [removeButton] = screen.getAllByRole("button", { name: "Remove tag billing" });
+
+    await user.click(removeButton);
+
+    expect(
+      (
+        await screen.findAllByText(
+          "We could not remove this tag. Check your connection and try again.",
+        )
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getAllByRole("button", { name: "Remove tag billing" }).length).toBeGreaterThan(0);
+  });
+
+  it("[AC-021] fetches the signed-in user's folders as soon as this screen mounts", async () => {
+    getMock.mockImplementation((path: string) => {
+      if (path === "/folders") {
+        return Promise.resolve({
+          data: [{ id: "f_1", name: "Client work", createdAt: "2026-01-04T09:00:00Z" }],
+          error: undefined,
+          response: { status: 200, ok: true },
+        });
+      }
+      return new Promise(() => {});
+    });
+
+    render(<Screen />);
+
+    expect(getMock).toHaveBeenCalledWith("/folders");
+    const [select] = await screen.findAllByLabelText("Folder for this note");
+    await waitFor(() => expect(within(select).getByText("Client work")).toBeInTheDocument());
+  });
+
+  it("[AC-021] assigns the open note to a folder through the API and shows it as belonging to that folder", async () => {
+    getMock.mockImplementation((path: string) => {
+      if (path === "/folders") {
+        return Promise.resolve({
+          data: [{ id: "f_1", name: "Client work", createdAt: "2026-01-04T09:00:00Z" }],
+          error: undefined,
+          response: { status: 200, ok: true },
+        });
+      }
+      return new Promise(() => {});
+    });
+    putMock.mockResolvedValueOnce({
+      data: {
+        id: "n_4821",
+        content: "Agreed with Marcus Pelham on 27 Nov. Rates hold until 30 Jun 2027.",
+        createdAt: "2026-11-06T09:41:00Z",
+        folderId: "f_1",
+      },
+      error: undefined,
+      response: { status: 200, ok: true },
+    });
+    const user = userEvent.setup();
+    render(<Screen />);
+    const [select] = await screen.findAllByLabelText("Folder for this note");
+    await waitFor(() => expect(within(select).getByText("Client work")).toBeInTheDocument());
+
+    await user.selectOptions(select, "f_1");
+
+    await waitFor(() =>
+      expect(putMock).toHaveBeenCalledWith("/notes/{id}", {
+        params: { path: { id: "n_4821" } },
+        body: { folderId: "f_1" },
+      }),
+    );
+    expect(await screen.findByText("Moved to Client work.")).toBeInTheDocument();
+    expect(select).toHaveValue("f_1");
+  });
+
+  it("[AC-023] moves the note to a different folder, updating its folder membership", async () => {
+    getMock.mockImplementation((path: string) => {
+      if (path === "/folders") {
+        return Promise.resolve({
+          data: [
+            { id: "f_1", name: "Client work", createdAt: "2026-01-04T09:00:00Z" },
+            { id: "f_2", name: "Archive", createdAt: "2026-01-04T09:00:00Z" },
+          ],
+          error: undefined,
+          response: { status: 200, ok: true },
+        });
+      }
+      return new Promise(() => {});
+    });
+    putMock.mockResolvedValueOnce({
+      data: {
+        id: "n_4821",
+        content: "Agreed with Marcus Pelham on 27 Nov. Rates hold until 30 Jun 2027.",
+        createdAt: "2026-11-06T09:41:00Z",
+        folderId: "f_2",
+      },
+      error: undefined,
+      response: { status: 200, ok: true },
+    });
+    const user = userEvent.setup();
+    render(<Screen />);
+    const [select] = await screen.findAllByLabelText("Folder for this note");
+    await waitFor(() => expect(within(select).getByText("Archive")).toBeInTheDocument());
+
+    await user.selectOptions(select, "f_2");
+
+    await waitFor(() =>
+      expect(putMock).toHaveBeenCalledWith("/notes/{id}", {
+        params: { path: { id: "n_4821" } },
+        body: { folderId: "f_2" },
+      }),
+    );
+    expect(await screen.findByText("Moved to Archive.")).toBeInTheDocument();
+  });
+
+  it("[AC-023] removes the note from its folder when I pick No folder", async () => {
+    getMock.mockImplementation((path: string) => {
+      if (path === "/folders") {
+        return Promise.resolve({
+          data: [{ id: "f_1", name: "Client work", createdAt: "2026-01-04T09:00:00Z" }],
+          error: undefined,
+          response: { status: 200, ok: true },
+        });
+      }
+      return new Promise(() => {});
+    });
+    putMock.mockResolvedValueOnce({
+      data: {
+        id: "n_4821",
+        content: "Agreed with Marcus Pelham on 27 Nov. Rates hold until 30 Jun 2027.",
+        createdAt: "2026-11-06T09:41:00Z",
+        folderId: null,
+      },
+      error: undefined,
+      response: { status: 200, ok: true },
+    });
+    const user = userEvent.setup();
+    render(<Screen />);
+    const [select] = await screen.findAllByLabelText("Folder for this note");
+    await waitFor(() => expect(within(select).getByText("Client work")).toBeInTheDocument());
+
+    await user.selectOptions(select, "none");
+
+    await waitFor(() =>
+      expect(putMock).toHaveBeenCalledWith("/notes/{id}", {
+        params: { path: { id: "n_4821" } },
+        body: { folderId: null },
+      }),
+    );
+    expect(
+      await screen.findByText("Taken out of its folder. It still shows in All notes."),
+    ).toBeInTheDocument();
+  });
+
+  it("[AC-023] keeps the note's current folder and shows an error when moving it fails", async () => {
+    getMock.mockImplementation((path: string) => {
+      if (path === "/folders") {
+        return Promise.resolve({
+          data: [{ id: "f_1", name: "Client work", createdAt: "2026-01-04T09:00:00Z" }],
+          error: undefined,
+          response: { status: 200, ok: true },
+        });
+      }
+      return new Promise(() => {});
+    });
+    putMock.mockRejectedValueOnce(new Error("network error"));
+    const user = userEvent.setup();
+    render(<Screen />);
+    const [select] = await screen.findAllByLabelText("Folder for this note");
+    await waitFor(() => expect(within(select).getByText("Client work")).toBeInTheDocument());
+
+    await user.selectOptions(select, "f_1");
+
+    expect(
+      await screen.findByText("We could not move this note. Check your connection and try again."),
     ).toBeInTheDocument();
   });
 

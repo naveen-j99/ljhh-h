@@ -72,3 +72,29 @@ NOTE_NOT_FOUND = ErrorCode(
     status_code=status.HTTP_404_NOT_FOUND,
     message="This note could not be found.",
 )
+
+# AC-021: a folder with no name, or a name that is empty or only whitespace, is
+# refused rather than stored.
+FOLDER_NAME_REQUIRED = ErrorCode(
+    code="FOLDER_NAME_REQUIRED",
+    status_code=status.HTTP_400_BAD_REQUEST,
+    message="A folder name is required.",
+)
+
+# AC-021 / AC-022: assigning a note to a folder that does not exist, filtering notes
+# by a folder id the caller does not own, or deleting a folder that does not exist
+# or is not owned by the caller, is refused rather than silently ignored -- it never
+# reveals whether some other account owns a folder with that id.
+FOLDER_NOT_FOUND = ErrorCode(
+    code="FOLDER_NOT_FOUND",
+    status_code=status.HTTP_404_NOT_FOUND,
+    message="This folder could not be found.",
+)
+
+# AC-026: removing a tag that is not currently on the note (an unknown tag id, or one
+# the note never carried) is refused rather than silently ignored.
+TAG_NOT_FOUND = ErrorCode(
+    code="TAG_NOT_FOUND",
+    status_code=status.HTTP_404_NOT_FOUND,
+    message="This tag could not be found on this note.",
+)

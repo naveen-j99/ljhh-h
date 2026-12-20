@@ -198,15 +198,20 @@
         "summary": "Create Note",
         "description": "AC-011 / AC-012 / AC-013: save a plain-text note for the signed-in user.",
         "operationId": "create_note_notes_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/NoteCreateRequest"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "201": {
@@ -225,12 +230,141 @@
           "422": {
             "description": "Add some content before saving the note."
           }
-        },
+        }
+      },
+      "get": {
+        "tags": [
+          "Notes"
+        ],
+        "summary": "List Notes",
+        "description": "AC-018 / AC-019: the signed-in user's notes, most recently updated first, or an\nempty list when the user has none yet. `folder` and `tag` narrow the list to notes\nin that folder, or carrying that tag.\n\nA note removed by DELETE /notes/{id} is gone from `notes`, so it is gone from\nthis list too: both read from the same table, with no separate cache to clear.",
+        "operationId": "list_notes_notes_get",
         "security": [
           {
             "HTTPBearer": []
           }
-        ]
+        ],
+        "parameters": [
+          {
+            "name": "folder",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Folder"
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tag"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/NoteResponse"
+                  },
+                  "title": "Response List Notes Notes Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in first."
+          },
+          "404": {
+            "description": "This folder could not be found."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/notes/search": {
+      "get": {
+        "tags": [
+          "Notes"
+        ],
+        "summary": "Search Notes",
+        "description": "AC-016: a note removed by DELETE /notes/{id} no longer appears in a search,\nsince the search reads from the same `notes` table every other view does.",
+        "operationId": "search_notes_notes_search_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "query",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Query"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/NoteResponse"
+                  },
+                  "title": "Response Search Notes Notes Search Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in first."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/notes/{id}": {
@@ -286,6 +420,61 @@
           }
         }
       },
+      "put": {
+        "tags": [
+          "Notes"
+        ],
+        "summary": "Update Note",
+        "description": "AC-007: refused with 401 for a session that is expired or revoked, same as\nevery other notes endpoint -- enforced by `current_user`, before anything here\nruns. AC-013: a change to `content` is stored and returned as plain text.\nAC-021 / AC-023: `folder_id` moves, or (sent as null) removes, the note's folder;\nomitting the field entirely leaves it unchanged.",
+        "operationId": "update_note_notes__id__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in first."
+          },
+          "404": {
+            "description": "This folder could not be found."
+          },
+          "422": {
+            "description": "Add some content before saving the note."
+          }
+        }
+      },
       "delete": {
         "tags": [
           "Notes"
@@ -318,6 +507,304 @@
           },
           "404": {
             "description": "This note could not be found."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/folders": {
+      "get": {
+        "tags": [
+          "Folders"
+        ],
+        "summary": "List Folders",
+        "description": "AC-022: the signed-in user's folders.",
+        "operationId": "list_folders_folders_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FolderResponse"
+                  },
+                  "type": "array",
+                  "title": "Response List Folders Folders Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in first."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Folders"
+        ],
+        "summary": "Create Folder",
+        "description": "AC-021: create a folder the signed-in user can then assign notes to.",
+        "operationId": "create_folder_folders_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FolderCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in first."
+          },
+          "400": {
+            "description": "A folder name is required."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/folders/{id}": {
+      "delete": {
+        "tags": [
+          "Folders"
+        ],
+        "summary": "Delete Folder",
+        "description": "AC-023: delete a folder the signed-in user owns; its notes become unfiled.",
+        "operationId": "delete_folder_folders__id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in first."
+          },
+          "404": {
+            "description": "This folder could not be found."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tags": {
+      "get": {
+        "tags": [
+          "Tags"
+        ],
+        "summary": "List Tags",
+        "description": "AC-025: the signed-in user's distinct tags, so the caller can offer them as\nfilters.",
+        "operationId": "list_tags_tags_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TagResponse"
+                  },
+                  "type": "array",
+                  "title": "Response List Tags Tags Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in first."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/notes/{id}/tags": {
+      "post": {
+        "tags": [
+          "Tags"
+        ],
+        "summary": "Add Tag",
+        "description": "AC-024: add a tag to a note the signed-in user owns, creating the tag if it is\nnew; a note that does not exist, or belongs to someone else, is refused with\nNOTE_NOT_FOUND.",
+        "operationId": "add_tag_notes__id__tags_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TagCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in first."
+          },
+          "404": {
+            "description": "This note could not be found."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/notes/{id}/tags/{tag_id}": {
+      "delete": {
+        "tags": [
+          "Tags"
+        ],
+        "summary": "Remove Tag",
+        "description": "AC-026: remove a tag from a note the signed-in user owns, so it no longer\nshows on the note or appears when filtering by it.",
+        "operationId": "remove_tag_notes__id__tags__tag_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Id"
+            }
+          },
+          {
+            "name": "tag_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tag Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in first."
+          },
+          "404": {
+            "description": "This tag could not be found on this note."
           },
           "422": {
             "description": "Validation Error",
@@ -407,6 +894,45 @@
         ],
         "title": "CurrentUser"
       },
+      "FolderCreateRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "FolderCreateRequest",
+        "description": "Body of POST /folders.\n\nAC-021: a folder always has a name; an empty or missing one is refused\n(FOLDER_NAME_REQUIRED) rather than creating an unnamed folder."
+      },
+      "FolderResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Createdat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "createdAt"
+        ],
+        "title": "FolderResponse",
+        "description": "201 body of POST /folders, and the shape a folder takes in GET /folders."
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -491,6 +1017,37 @@
             "type": "string",
             "format": "date-time",
             "title": "Createdat"
+          },
+          "updatedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updatedat"
+          },
+          "folderId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folderid"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/TagResponse"
+            },
+            "type": "array",
+            "title": "Tags",
+            "default": []
           }
         },
         "type": "object",
@@ -500,7 +1057,36 @@
           "createdAt"
         ],
         "title": "NoteResponse",
-        "description": "201 body of POST /notes, and the shape a note takes in the notes list (AC-011)."
+        "description": "201 body of POST /notes, and the shape a note takes in the notes list (AC-011).\n\nAC-018: `updated_at` is what the notes list (GET /notes) orders by, most recently\nupdated first; `content` is what lets the caller identify a note in that list\n(there is no separate title field, so the content itself is the identifying text).\nIt is optional here because a note freshly created has not yet been edited; the\nlogic that fills it in is implemented alongside the notes list endpoint.\nAC-021 / AC-023: `folder_id` names the folder the note currently belongs to, or is\nabsent/null when the note is unfiled -- set on creation, changed by PUT /notes/{id},\nand cleared when that folder is deleted.\nAC-024 / AC-026: `tags` lists every tag currently on the note, so a tag just added\n(POST /notes/{id}/tags) or removed (DELETE /notes/{id}/tags/{tag_id}) shows up, or\nstops showing up, here and in GET /notes/{id}."
+      },
+      "NoteUpdateRequest": {
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "folderId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folderid"
+          }
+        },
+        "type": "object",
+        "title": "NoteUpdateRequest",
+        "description": "Body of PUT /notes/{id}.\n\nAC-014: `content` is the only field the stored note had before this story, so it\nwas the only one an edit could change; anything else the caller sends alongside\nit that this model does not declare is simply not part of this API and is\nignored.\nAC-021 / AC-023: `folder_id` moves the note into a different folder, or -- sent as\n`null` -- removes it from its current folder so it becomes unfiled. Omitting the\nfield entirely leaves the note's folder membership unchanged."
       },
       "RegisterRequest": {
         "properties": {
@@ -532,6 +1118,39 @@
         "type": "object",
         "title": "RegisterResponse",
         "description": "201 body of POST /auth/register.\n\nGeneric on purpose (NFR-004): it never says whether the email already had an\naccount, only that a confirmation email is on its way when registration succeeds."
+      },
+      "TagCreateRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "TagCreateRequest",
+        "description": "Body of POST /notes/{id}/tags.\n\nAC-024: `name` names the tag to add; it is created if the signed-in user has\nnever used it before, and reused (by name) if they have."
+      },
+      "TagResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "TagResponse",
+        "description": "The shape a tag takes in GET /tags, and in a note's `tags` list.\n\nAC-024 / AC-026: this is what shows a tag has been added to, or removed from, a\nnote -- the note's own response carries a list of these, and GET /tags lists\nevery distinct one the signed-in user has ever added to one of their notes."
       },
       "ValidationError": {
         "properties": {

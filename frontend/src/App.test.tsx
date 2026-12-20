@@ -23,6 +23,11 @@ vi.mock("@/lib/api", () => ({
 describe("App", () => {
   beforeEach(() => {
     getMock.mockReset();
+    // The My notes screen fetches its own notes list (AC-009) as soon as it
+    // mounts, on top of whatever call a given test queues (such as /auth/me).
+    // Left unresolved by default so that second call never races a test that
+    // does not care about it.
+    getMock.mockImplementation(() => new Promise(() => {}));
     getSessionTokenMock.mockReset();
     clearSessionTokenMock.mockClear();
   });

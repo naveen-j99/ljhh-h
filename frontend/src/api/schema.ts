@@ -118,13 +118,43 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List Notes
+         * @description AC-018 / AC-019: the signed-in user's notes, most recently updated first, or an
+         *     empty list when the user has none yet. `folder` and `tag` narrow the list to notes
+         *     in that folder, or carrying that tag.
+         *
+         *     A note removed by DELETE /notes/{id} is gone from `notes`, so it is gone from
+         *     this list too: both read from the same table, with no separate cache to clear.
+         */
+        get: operations["list_notes_notes_get"];
         put?: never;
         /**
          * Create Note
          * @description AC-011 / AC-012 / AC-013: save a plain-text note for the signed-in user.
          */
         post: operations["create_note_notes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notes/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Notes
+         * @description AC-016: a note removed by DELETE /notes/{id} no longer appears in a search,
+         *     since the search reads from the same `notes` table every other view does.
+         */
+        get: operations["search_notes_notes_search_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -143,13 +173,129 @@ export interface paths {
          * @description AC-020: read one note's full plain-text content; refused for another user's note.
          */
         get: operations["get_note_notes__id__get"];
-        put?: never;
+        /**
+         * Update Note
+         * @description AC-007: refused with 401 for a session that is expired or revoked, same as
+         *     every other notes endpoint -- enforced by `current_user`, before anything here
+         *     runs. AC-013: a change to `content` is stored and returned as plain text.
+         *     AC-021 / AC-023: `folder_id` moves, or (sent as null) removes, the note's folder;
+         *     omitting the field entirely leaves it unchanged.
+         */
+        put: operations["update_note_notes__id__put"];
         post?: never;
         /**
          * Delete Note
          * @description AC-016 / AC-017: remove a note the signed-in user owns.
          */
         delete: operations["delete_note_notes__id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Folders
+         * @description AC-022: the signed-in user's folders.
+         */
+        get: operations["list_folders_folders_get"];
+        put?: never;
+        /**
+         * Create Folder
+         * @description AC-021: create a folder the signed-in user can then assign notes to.
+         */
+        post: operations["create_folder_folders_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/folders/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Folder
+         * @description AC-023: delete a folder the signed-in user owns; its notes become unfiled.
+         */
+        delete: operations["delete_folder_folders__id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Tags
+         * @description AC-025: the signed-in user's distinct tags, so the caller can offer them as
+         *     filters.
+         */
+        get: operations["list_tags_tags_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notes/{id}/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Tag
+         * @description AC-024: add a tag to a note the signed-in user owns, creating the tag if it is
+         *     new; a note that does not exist, or belongs to someone else, is refused with
+         *     NOTE_NOT_FOUND.
+         */
+        post: operations["add_tag_notes__id__tags_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notes/{id}/tags/{tag_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Tag
+         * @description AC-026: remove a tag from a note the signed-in user owns, so it no longer
+         *     shows on the note or appears when filtering by it.
+         */
+        delete: operations["remove_tag_notes__id__tags__tag_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -207,6 +353,32 @@ export interface components {
             /** Role */
             role: string;
         };
+        /**
+         * FolderCreateRequest
+         * @description Body of POST /folders.
+         *
+         *     AC-021: a folder always has a name; an empty or missing one is refused
+         *     (FOLDER_NAME_REQUIRED) rather than creating an unnamed folder.
+         */
+        FolderCreateRequest: {
+            /** Name */
+            name: string;
+        };
+        /**
+         * FolderResponse
+         * @description 201 body of POST /folders, and the shape a folder takes in GET /folders.
+         */
+        FolderResponse: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -252,6 +424,18 @@ export interface components {
         /**
          * NoteResponse
          * @description 201 body of POST /notes, and the shape a note takes in the notes list (AC-011).
+         *
+         *     AC-018: `updated_at` is what the notes list (GET /notes) orders by, most recently
+         *     updated first; `content` is what lets the caller identify a note in that list
+         *     (there is no separate title field, so the content itself is the identifying text).
+         *     It is optional here because a note freshly created has not yet been edited; the
+         *     logic that fills it in is implemented alongside the notes list endpoint.
+         *     AC-021 / AC-023: `folder_id` names the folder the note currently belongs to, or is
+         *     absent/null when the note is unfiled -- set on creation, changed by PUT /notes/{id},
+         *     and cleared when that folder is deleted.
+         *     AC-024 / AC-026: `tags` lists every tag currently on the note, so a tag just added
+         *     (POST /notes/{id}/tags) or removed (DELETE /notes/{id}/tags/{tag_id}) shows up, or
+         *     stops showing up, here and in GET /notes/{id}.
          */
         NoteResponse: {
             /** Id */
@@ -263,6 +447,33 @@ export interface components {
              * Format: date-time
              */
             createdAt: string;
+            /** Updatedat */
+            updatedAt?: string | null;
+            /** Folderid */
+            folderId?: string | null;
+            /**
+             * Tags
+             * @default []
+             */
+            tags: components["schemas"]["TagResponse"][];
+        };
+        /**
+         * NoteUpdateRequest
+         * @description Body of PUT /notes/{id}.
+         *
+         *     AC-014: `content` is the only field the stored note had before this story, so it
+         *     was the only one an edit could change; anything else the caller sends alongside
+         *     it that this model does not declare is simply not part of this API and is
+         *     ignored.
+         *     AC-021 / AC-023: `folder_id` moves the note into a different folder, or -- sent as
+         *     `null` -- removes it from its current folder so it becomes unfiled. Omitting the
+         *     field entirely leaves the note's folder membership unchanged.
+         */
+        NoteUpdateRequest: {
+            /** Content */
+            content?: string | null;
+            /** Folderid */
+            folderId?: string | null;
         };
         /**
          * RegisterRequest
@@ -287,6 +498,31 @@ export interface components {
              * @default Check your email to confirm your account.
              */
             message: string;
+        };
+        /**
+         * TagCreateRequest
+         * @description Body of POST /notes/{id}/tags.
+         *
+         *     AC-024: `name` names the tag to add; it is created if the signed-in user has
+         *     never used it before, and reused (by name) if they have.
+         */
+        TagCreateRequest: {
+            /** Name */
+            name: string;
+        };
+        /**
+         * TagResponse
+         * @description The shape a tag takes in GET /tags, and in a note's `tags` list.
+         *
+         *     AC-024 / AC-026: this is what shows a tag has been added to, or removed from, a
+         *     note -- the note's own response carries a list of these, and GET /tags lists
+         *     every distinct one the signed-in user has ever added to one of their notes.
+         */
+        TagResponse: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /** ValidationError */
         ValidationError: {
@@ -471,6 +707,52 @@ export interface operations {
             };
         };
     };
+    list_notes_notes_get: {
+        parameters: {
+            query?: {
+                folder?: string | null;
+                tag?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteResponse"][];
+                };
+            };
+            /** @description Sign in first. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description This folder could not be found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     create_note_notes_post: {
         parameters: {
             query?: never;
@@ -506,6 +788,44 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    search_notes_notes_search_get: {
+        parameters: {
+            query: {
+                query: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteResponse"][];
+                };
+            };
+            /** @description Sign in first. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };
@@ -554,6 +874,53 @@ export interface operations {
             };
         };
     };
+    update_note_notes__id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoteUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteResponse"];
+                };
+            };
+            /** @description Sign in first. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description This folder could not be found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Add some content before saving the note. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     delete_note_notes__id__delete: {
         parameters: {
             query?: never;
@@ -580,6 +947,247 @@ export interface operations {
                 content?: never;
             };
             /** @description This note could not be found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_folders_folders_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderResponse"][];
+                };
+            };
+            /** @description Sign in first. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_folder_folders_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FolderCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderResponse"];
+                };
+            };
+            /** @description A folder name is required. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sign in first. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_folder_folders__id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Sign in first. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description This folder could not be found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_tags_tags_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagResponse"][];
+                };
+            };
+            /** @description Sign in first. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    add_tag_notes__id__tags_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TagCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteResponse"];
+                };
+            };
+            /** @description Sign in first. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description This note could not be found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_tag_notes__id__tags__tag_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                tag_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteResponse"];
+                };
+            };
+            /** @description Sign in first. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description This tag could not be found on this note. */
             404: {
                 headers: {
                     [name: string]: unknown;

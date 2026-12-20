@@ -10,6 +10,7 @@ AC-017: cancelling a delete keeps the note -- this is enforced by the frontend
 never calling the endpoint until the caller confirms, so a call always deletes.
 """
 
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import uuid4
 
@@ -17,22 +18,34 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api_model import ApiModel
 from app.auth import current_user
 from app.database import get_db
-from app.errors import NOTE_CONTENT_REQUIRED, NOTE_NOT_FOUND, SESSION_REQUIRED
-from app.models import Note, User
-from app.schemas import NoteCreateRequest, NoteResponse
+from app.errors import FOLDER_NOT_FOUND, NOTE_CONTENT_REQUIRED, NOTE_NOT_FOUND, SESSION_REQUIRED
+from app.models import Folder, Note, NoteTag, Tag, User
+from app.schemas import NoteCreateRequest, NoteResponse, NoteUpdateRequest, TagResponse
 
 router = APIRouter(prefix="/notes", tags=["Notes"])
 
 
-class NoteUpdateRequest(ApiModel):
-    """Body of PUT /notes/{id}. `content` is the only field the stored note has
-    (AC-013), so that is the only one an edit can change; anything else the caller
-    sends alongside it is simply not part of this API and is ignored."""
-
-    content: str | None = None
+def note_response(session: Session, note: Note) -> NoteResponse:
+    """AC-024 / AC-026: a note's `tags` always reflects what `note_tags` currently
+    says it carries, so an add or a remove shows up here the next time the note is
+    read, with nothing cached in between.
+    """
+    tags = session.scalars(
+        select(Tag)
+        .join(NoteTag, NoteTag.tag_id == Tag.id)
+        .where(NoteTag.note_id == note.id)
+        .order_by(Tag.name.asc())
+    ).all()
+    return NoteResponse(
+        id=note.id,
+        content=note.content,
+        created_at=note.created_at,
+        updated_at=note.updated_at,
+        folder_id=note.folder_id,
+        tags=[TagResponse(id=t.id, name=t.name) for t in tags],
+    )
 
 
 @router.post(
@@ -68,32 +81,65 @@ def save_note(session: Session, *, user: User, content: str) -> NoteResponse:
     session.add(note)
     session.commit()
     session.refresh(note)
-    return NoteResponse(id=note.id, content=note.content, created_at=note.created_at)
+    return note_response(session, note)
 
 
 @router.get(
     "",
     responses={
         SESSION_REQUIRED.status_code: {"description": SESSION_REQUIRED.message},
+        FOLDER_NOT_FOUND.status_code: {"description": FOLDER_NOT_FOUND.message},
     },
 )
 def list_notes(
     user: Annotated[User, Depends(current_user)],
     session: Annotated[Session, Depends(get_db)],
+    folder: str | None = None,
+    tag: str | None = None,
 ) -> list[NoteResponse]:
-    """AC-011 / AC-016: the signed-in user's notes, most recently created first.
+    """AC-018 / AC-019: the signed-in user's notes, most recently updated first, or an
+    empty list when the user has none yet. `folder` and `tag` narrow the list to notes
+    in that folder, or carrying that tag.
 
     A note removed by DELETE /notes/{id} is gone from `notes`, so it is gone from
     this list too: both read from the same table, with no separate cache to clear.
     """
-    return list_user_notes(session, user=user)
+    return list_user_notes(session, user=user, folder=folder, tag=tag)
 
 
-def list_user_notes(session: Session, *, user: User) -> list[NoteResponse]:
-    notes = session.scalars(
-        select(Note).where(Note.user_id == str(user.id)).order_by(Note.created_at.desc())
-    ).all()
-    return [NoteResponse(id=n.id, content=n.content, created_at=n.created_at) for n in notes]
+def list_user_notes(
+    session: Session, *, user: User, folder: str | None = None, tag: str | None = None
+) -> list[NoteResponse]:
+    """AC-018: the signed-in user's notes, most recently updated first. AC-019: a user
+    with none yet gets an empty list, not an error.
+
+    AC-022: `folder` narrows the list to notes assigned to that folder; it must name
+    a folder the signed-in user owns, refused with FOLDER_NOT_FOUND otherwise (never
+    revealing whether some other account owns a folder with that id).
+
+    AC-025: `tag` narrows the list to notes carrying a tag of that name, scoped to
+    the signed-in user's own tags -- another user's note carrying a tag with the
+    same name is never included.
+    """
+    query = select(Note).where(Note.user_id == str(user.id))
+    if folder is not None:
+        owned = session.scalars(
+            select(Folder).where(Folder.id == folder, Folder.user_id == str(user.id))
+        ).first()
+        if owned is None:
+            raise HTTPException(
+                FOLDER_NOT_FOUND.status_code,
+                detail={"code": FOLDER_NOT_FOUND.code, "message": FOLDER_NOT_FOUND.message},
+            )
+        query = query.where(Note.folder_id == folder)
+    if tag is not None:
+        query = (
+            query.join(NoteTag, NoteTag.note_id == Note.id)
+            .join(Tag, Tag.id == NoteTag.tag_id)
+            .where(Tag.user_id == str(user.id), Tag.name == tag)
+        )
+    notes = session.scalars(query.order_by(Note.updated_at.desc())).all()
+    return [note_response(session, n) for n in notes]
 
 
 @router.get(
@@ -117,9 +163,9 @@ def search_user_notes(session: Session, *, user: User, query: str) -> list[NoteR
     notes = session.scalars(
         select(Note)
         .where(Note.user_id == str(user.id), Note.content.ilike(f"%{query}%"))
-        .order_by(Note.created_at.desc())
+        .order_by(Note.updated_at.desc())
     ).all()
-    return [NoteResponse(id=n.id, content=n.content, created_at=n.created_at) for n in notes]
+    return [note_response(session, n) for n in notes]
 
 
 @router.get(
@@ -154,7 +200,11 @@ def fetch_note(session: Session, *, user: User, note_id: str) -> NoteResponse:
             NOTE_NOT_FOUND.status_code,
             detail={"code": NOTE_NOT_FOUND.code, "message": NOTE_NOT_FOUND.message},
         )
-    return NoteResponse(id=note.id, content=note.content, created_at=note.created_at)
+    return note_response(session, note)
+
+
+_UNSET = object()
+"""Distinguishes 'folder_id omitted' (leave unchanged) from 'folder_id: null' (unfile)."""
 
 
 @router.put(
@@ -163,6 +213,7 @@ def fetch_note(session: Session, *, user: User, note_id: str) -> NoteResponse:
         SESSION_REQUIRED.status_code: {"description": SESSION_REQUIRED.message},
         NOTE_NOT_FOUND.status_code: {"description": NOTE_NOT_FOUND.message},
         NOTE_CONTENT_REQUIRED.status_code: {"description": NOTE_CONTENT_REQUIRED.message},
+        FOLDER_NOT_FOUND.status_code: {"description": FOLDER_NOT_FOUND.message},
     },
 )
 def update_note(
@@ -173,11 +224,21 @@ def update_note(
 ) -> NoteResponse:
     """AC-007: refused with 401 for a session that is expired or revoked, same as
     every other notes endpoint -- enforced by `current_user`, before anything here
-    runs. AC-013: a change to `content` is stored and returned as plain text."""
-    return edit_note(session, user=user, note_id=id, content=body.content)
+    runs. AC-013: a change to `content` is stored and returned as plain text.
+    AC-021 / AC-023: `folder_id` moves, or (sent as null) removes, the note's folder;
+    omitting the field entirely leaves it unchanged."""
+    folder_id = body.folder_id if "folder_id" in body.model_fields_set else _UNSET
+    return edit_note(session, user=user, note_id=id, content=body.content, folder_id=folder_id)
 
 
-def edit_note(session: Session, *, user: User, note_id: str, content: str | None) -> NoteResponse:
+def edit_note(
+    session: Session,
+    *,
+    user: User,
+    note_id: str,
+    content: str | None,
+    folder_id: str | None | object = _UNSET,
+) -> NoteResponse:
     note = session.scalars(
         select(Note).where(Note.id == note_id, Note.user_id == str(user.id))
     ).first()
@@ -196,9 +257,24 @@ def edit_note(session: Session, *, user: User, note_id: str, content: str | None
                 },
             )
         note.content = content
+        note.updated_at = datetime.now(UTC)
+    if folder_id is not _UNSET:
+        if folder_id is not None:
+            owned = session.scalars(
+                select(Folder).where(Folder.id == folder_id, Folder.user_id == str(user.id))
+            ).first()
+            if owned is None:
+                raise HTTPException(
+                    FOLDER_NOT_FOUND.status_code,
+                    detail={
+                        "code": FOLDER_NOT_FOUND.code,
+                        "message": FOLDER_NOT_FOUND.message,
+                    },
+                )
+        note.folder_id = folder_id
     session.commit()
     session.refresh(note)
-    return NoteResponse(id=note.id, content=note.content, created_at=note.created_at)
+    return note_response(session, note)
 
 
 @router.delete(
