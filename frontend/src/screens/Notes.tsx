@@ -252,10 +252,14 @@ export default function Screen() {
   const confirmRef = React.useRef(null);
   const searchRef = React.useRef(null);
 
-  // AC-009: turn one of the signed-in user's own notes (id, content, createdAt --
-  // the only fields GET /notes ever returns) into the shape this screen renders.
-  // Folder and tags are not part of that response yet, so every fetched note is
-  // shown Unfiled and untagged rather than invented.
+  // AC-018: turn one of the signed-in user's own notes (id, content, createdAt and,
+  // once it has been edited, updatedAt) into the shape this screen renders and sorts
+  // by. When a note has never been updated, updatedAt is absent, so createdAt stands
+  // in for it -- it is still the most recent (only) change to that note. Folder and
+  // tags are not part of that response yet, so every fetched note is shown Unfiled
+  // and untagged rather than invented. The first line of the content is shown as the
+  // title since GET /notes carries no separate title field -- enough to identify the
+  // note at a glance.
   const mapServerNote = React.useCallback((n, i) => {
     const text = (n.content || "").trim();
     const first = text.split("\n")[0] || "";
@@ -267,7 +271,7 @@ export default function Screen() {
       title,
       content: n.content,
       tags: [],
-      updated_at: n.createdAt,
+      updated_at: n.updatedAt || n.createdAt,
       created_at: n.createdAt,
     };
   }, []);

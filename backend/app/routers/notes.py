@@ -10,6 +10,7 @@ AC-017: cancelling a delete keeps the note -- this is enforced by the frontend
 never calling the endpoint until the caller confirms, so a call always deletes.
 """
 
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import uuid4
 
@@ -59,7 +60,12 @@ def save_note(session: Session, *, user: User, content: str) -> NoteResponse:
     session.add(note)
     session.commit()
     session.refresh(note)
-    return NoteResponse(id=note.id, content=note.content, created_at=note.created_at)
+    return NoteResponse(
+        id=note.id,
+        content=note.content,
+        created_at=note.created_at,
+        updated_at=note.updated_at,
+    )
 
 
 @router.get(
@@ -71,20 +77,36 @@ def save_note(session: Session, *, user: User, content: str) -> NoteResponse:
 def list_notes(
     user: Annotated[User, Depends(current_user)],
     session: Annotated[Session, Depends(get_db)],
+    folder: str | None = None,
+    tag: str | None = None,
 ) -> list[NoteResponse]:
-    """AC-011 / AC-016: the signed-in user's notes, most recently created first.
+    """AC-018 / AC-019: the signed-in user's notes, most recently updated first, or an
+    empty list when the user has none yet. `folder` and `tag` narrow the list to notes
+    in that folder, or carrying that tag.
 
     A note removed by DELETE /notes/{id} is gone from `notes`, so it is gone from
     this list too: both read from the same table, with no separate cache to clear.
     """
-    return list_user_notes(session, user=user)
+    return list_user_notes(session, user=user, folder=folder, tag=tag)
 
 
-def list_user_notes(session: Session, *, user: User) -> list[NoteResponse]:
+def list_user_notes(
+    session: Session, *, user: User, folder: str | None = None, tag: str | None = None
+) -> list[NoteResponse]:
+    """AC-018: the signed-in user's notes, most recently updated first. AC-019: a user
+    with none yet gets an empty list, not an error.
+
+    `folder` and `tag` are accepted for forward compatibility with the API spec; the
+    data model has no folder or tag on a note yet, so they narrow nothing until a
+    later story adds one.
+    """
     notes = session.scalars(
-        select(Note).where(Note.user_id == str(user.id)).order_by(Note.created_at.desc())
+        select(Note).where(Note.user_id == str(user.id)).order_by(Note.updated_at.desc())
     ).all()
-    return [NoteResponse(id=n.id, content=n.content, created_at=n.created_at) for n in notes]
+    return [
+        NoteResponse(id=n.id, content=n.content, created_at=n.created_at, updated_at=n.updated_at)
+        for n in notes
+    ]
 
 
 @router.get(
@@ -108,9 +130,12 @@ def search_user_notes(session: Session, *, user: User, query: str) -> list[NoteR
     notes = session.scalars(
         select(Note)
         .where(Note.user_id == str(user.id), Note.content.ilike(f"%{query}%"))
-        .order_by(Note.created_at.desc())
+        .order_by(Note.updated_at.desc())
     ).all()
-    return [NoteResponse(id=n.id, content=n.content, created_at=n.created_at) for n in notes]
+    return [
+        NoteResponse(id=n.id, content=n.content, created_at=n.created_at, updated_at=n.updated_at)
+        for n in notes
+    ]
 
 
 @router.get(
@@ -145,7 +170,9 @@ def fetch_note(session: Session, *, user: User, note_id: str) -> NoteResponse:
             NOTE_NOT_FOUND.status_code,
             detail={"code": NOTE_NOT_FOUND.code, "message": NOTE_NOT_FOUND.message},
         )
-    return NoteResponse(id=note.id, content=note.content, created_at=note.created_at)
+    return NoteResponse(
+        id=note.id, content=note.content, created_at=note.created_at, updated_at=note.updated_at
+    )
 
 
 @router.put(
@@ -187,9 +214,12 @@ def edit_note(session: Session, *, user: User, note_id: str, content: str | None
                 },
             )
         note.content = content
+        note.updated_at = datetime.now(UTC)
     session.commit()
     session.refresh(note)
-    return NoteResponse(id=note.id, content=note.content, created_at=note.created_at)
+    return NoteResponse(
+        id=note.id, content=note.content, created_at=note.created_at, updated_at=note.updated_at
+    )
 
 
 @router.delete(

@@ -191,38 +191,6 @@
       }
     },
     "/notes": {
-      "get": {
-        "tags": [
-          "Notes"
-        ],
-        "summary": "List Notes",
-        "description": "AC-011 / AC-016: the signed-in user's notes, most recently created first.\n\nA note removed by DELETE /notes/{id} is gone from `notes`, so it is gone from\nthis list too: both read from the same table, with no separate cache to clear.",
-        "operationId": "list_notes_notes_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/NoteResponse"
-                  },
-                  "type": "array",
-                  "title": "Response List Notes Notes Get"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Sign in first."
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      },
       "post": {
         "tags": [
           "Notes"
@@ -230,15 +198,20 @@
         "summary": "Create Note",
         "description": "AC-011 / AC-012 / AC-013: save a plain-text note for the signed-in user.",
         "operationId": "create_note_notes_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/NoteCreateRequest"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "201": {
@@ -257,12 +230,83 @@
           "422": {
             "description": "Add some content before saving the note."
           }
-        },
+        }
+      },
+      "get": {
+        "tags": [
+          "Notes"
+        ],
+        "summary": "List Notes",
+        "description": "AC-018 / AC-019: the signed-in user's notes, most recently updated first, or an\nempty list when the user has none yet. `folder` and `tag` narrow the list to notes\nin that folder, or carrying that tag.\n\nA note removed by DELETE /notes/{id} is gone from `notes`, so it is gone from\nthis list too: both read from the same table, with no separate cache to clear.",
+        "operationId": "list_notes_notes_get",
         "security": [
           {
             "HTTPBearer": []
           }
-        ]
+        ],
+        "parameters": [
+          {
+            "name": "folder",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Folder"
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tag"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/NoteResponse"
+                  },
+                  "title": "Response List Notes Notes Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in first."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/notes/search": {
@@ -633,6 +677,18 @@
             "type": "string",
             "format": "date-time",
             "title": "Createdat"
+          },
+          "updatedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updatedat"
           }
         },
         "type": "object",
@@ -642,7 +698,7 @@
           "createdAt"
         ],
         "title": "NoteResponse",
-        "description": "201 body of POST /notes, and the shape a note takes in the notes list (AC-011)."
+        "description": "201 body of POST /notes, and the shape a note takes in the notes list (AC-011).\n\nAC-018: `updated_at` is what the notes list (GET /notes) orders by, most recently\nupdated first; `content` is what lets the caller identify a note in that list\n(there is no separate title field, so the content itself is the identifying text).\nIt is optional here because a note freshly created has not yet been edited; the\nlogic that fills it in is implemented alongside the notes list endpoint."
       },
       "NoteUpdateRequest": {
         "properties": {

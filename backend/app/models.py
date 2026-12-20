@@ -54,6 +54,11 @@ class Note(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+    # AC-018: GET /notes orders by this, most recently updated first. Set to
+    # `created_at`'s value when the note is made, and bumped on every edit.
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
 
 
 class UserSession(Base):

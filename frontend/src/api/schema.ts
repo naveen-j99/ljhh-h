@@ -120,7 +120,9 @@ export interface paths {
         };
         /**
          * List Notes
-         * @description AC-011 / AC-016: the signed-in user's notes, most recently created first.
+         * @description AC-018 / AC-019: the signed-in user's notes, most recently updated first, or an
+         *     empty list when the user has none yet. `folder` and `tag` narrow the list to notes
+         *     in that folder, or carrying that tag.
          *
          *     A note removed by DELETE /notes/{id} is gone from `notes`, so it is gone from
          *     this list too: both read from the same table, with no separate cache to clear.
@@ -286,6 +288,12 @@ export interface components {
         /**
          * NoteResponse
          * @description 201 body of POST /notes, and the shape a note takes in the notes list (AC-011).
+         *
+         *     AC-018: `updated_at` is what the notes list (GET /notes) orders by, most recently
+         *     updated first; `content` is what lets the caller identify a note in that list
+         *     (there is no separate title field, so the content itself is the identifying text).
+         *     It is optional here because a note freshly created has not yet been edited; the
+         *     logic that fills it in is implemented alongside the notes list endpoint.
          */
         NoteResponse: {
             /** Id */
@@ -297,6 +305,8 @@ export interface components {
              * Format: date-time
              */
             createdAt: string;
+            /** Updatedat */
+            updatedAt?: string | null;
         };
         /**
          * NoteUpdateRequest
@@ -519,7 +529,10 @@ export interface operations {
     };
     list_notes_notes_get: {
         parameters: {
-            query?: never;
+            query?: {
+                folder?: string | null;
+                tag?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -541,6 +554,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };

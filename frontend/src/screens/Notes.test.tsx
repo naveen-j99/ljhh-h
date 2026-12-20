@@ -130,6 +130,50 @@ describe("My notes screen", () => {
     expect(await screen.findByText("Nothing written yet")).toBeInTheDocument();
   });
 
+  it("[AC-018] lists notes most-recently-updated first, showing enough of each to identify it", async () => {
+    getMock.mockReset();
+    getMock.mockResolvedValueOnce({
+      data: [
+        {
+          id: "n-older-edit",
+          content: "Older note, but edited most recently\nsecond line",
+          createdAt: "2026-11-01T09:00:00Z",
+          updatedAt: "2026-12-01T09:00:00Z",
+        },
+        {
+          id: "n-newer-untouched",
+          content: "Newer note, never edited since creation\nsecond line",
+          createdAt: "2026-11-30T09:00:00Z",
+        },
+      ],
+      error: undefined,
+      response: { status: 200, ok: true },
+    });
+
+    render(<Screen />);
+
+    const rows = await screen.findAllByRole("row");
+    // header row first, then notes ordered by most recently updated: the note last
+    // touched on 2026-12-01 appears before the one only ever created, even though
+    // it was created earlier.
+    expect(rows[1]).toHaveTextContent("Older note, but edited most recently");
+    expect(rows[2]).toHaveTextContent("Newer note, never edited since creation");
+  });
+
+  it("[AC-019] invites me to create my first note when I have none yet", async () => {
+    getMock.mockReset();
+    getMock.mockResolvedValueOnce({
+      data: [],
+      error: undefined,
+      response: { status: 200, ok: true },
+    });
+
+    render(<Screen />);
+
+    expect(await screen.findByText("Nothing written yet")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Write your first note" })).toBeInTheDocument();
+  });
+
   it("[AC-009] shows an error and lets me retry when the notes list cannot be fetched", async () => {
     getMock.mockReset();
     getMock.mockRejectedValueOnce(new Error("network error"));

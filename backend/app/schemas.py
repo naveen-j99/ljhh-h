@@ -84,11 +84,19 @@ class NoteCreateRequest(ApiModel):
 
 
 class NoteResponse(ApiModel):
-    """201 body of POST /notes, and the shape a note takes in the notes list (AC-011)."""
+    """201 body of POST /notes, and the shape a note takes in the notes list (AC-011).
+
+    AC-018: `updated_at` is what the notes list (GET /notes) orders by, most recently
+    updated first; `content` is what lets the caller identify a note in that list
+    (there is no separate title field, so the content itself is the identifying text).
+    It is optional here because a note freshly created has not yet been edited; the
+    logic that fills it in is implemented alongside the notes list endpoint.
+    """
 
     id: str
     content: str
     created_at: datetime
+    updated_at: datetime | None = None
 
 
 class NoteUpdateRequest(ApiModel):
